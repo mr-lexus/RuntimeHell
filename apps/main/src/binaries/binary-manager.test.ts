@@ -174,13 +174,14 @@ describe('streaming downloads', () => {
       const url = 'https://s3-us-west-2.amazonaws.com/archives.webkit.org/win-x86_64-release/123@main.zip';
       const install = installArtifact({
         archive: 'webkit-jsc', entry: { kind: 'engine', id: 'javascriptcore', platform: 'win64', arch: 'x64', version: '123', url, sha256: '', license: 'test', source: 'official-dist', customBuildRequired: false },
-        source: { url }
+        source: { url, sha256: '' }
       });
       if (changed) {
         await expect(install).rejects.toThrow();
         await expect(access(join(sandbox, 'manifest.json'))).rejects.toThrow();
       } else {
         const entry = await install;
+        expect(entry.sha256).toMatch(/^[a-f0-9]{64}$/);
         expect((await readdir(entry.installedPath!)).sort()).toEqual(['JavaScriptCore.dll', 'jsc.exe']);
         expect(await readFile(join(entry.installedPath!, 'jsc.exe'), 'utf8')).toBe('test shell');
       }

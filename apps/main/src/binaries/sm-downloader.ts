@@ -5,19 +5,15 @@
  * pinned into the manifest so re-installs are tamper-checked).
  */
 import type { ManifestEntry } from '@rh/protocol';
-import { installArtifact } from './binary-manager.js';
+import { installArtifact, type InstallRequest } from './binary-manager.js';
 import { buildSmInstall, resolveSmSource } from './sm-source.js';
 
-export interface SmInstallRequest {
-  onProgress?: (p: { receivedBytes: number; totalBytes: number | null }) => void;
-}
-
-export async function installSmEngine(req: SmInstallRequest = {}): Promise<ManifestEntry> {
+export async function installSmEngine(req: Pick<InstallRequest, 'onProgress'> = {}): Promise<ManifestEntry> {
   const source = await resolveSmSource();
   const built = buildSmInstall(source, ''); // empty sha ⇒ BinaryManager RECORD MODE
   return installArtifact({
     entry: built,
     source: { url: source.url },
-    onProgress: (p) => req.onProgress?.({ receivedBytes: p.receivedBytes, totalBytes: p.totalBytes })
+    onProgress: req.onProgress
   });
 }

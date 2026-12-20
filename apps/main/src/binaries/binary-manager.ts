@@ -6,7 +6,7 @@
  * All artifacts land only after sha256 verification; staging dirs are removed
  * on any failure so a failed install never mutates the manifest or cache.
  */
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { createWriteStream } from 'node:fs';
 import { promises as fs } from 'node:fs';
@@ -22,7 +22,7 @@ import {
   type BinaryManifest,
   type ManifestEntry
 } from '@rh/protocol';
-import { engineDir, manifestPath, runtimeDir, supportDir, tmpDir } from './paths.js';
+import { cacheRoot, engineDir, manifestPath, runtimeDir, supportDir, tmpDir } from './paths.js';
 import { extractWebKitShell } from './jsc-archive.js';
 import { executableName, hostArch, hostPlatform, managedRuntimeExecutableRelativePath } from '../platform.js';
 
@@ -63,13 +63,20 @@ export function emptyManifest(): BinaryManifest {
   return { schemaVersion: 1, entries: [] };
 }
 
-export async function readManifest(): Promise<BinaryManifest> {
+async function loadManifest(): Promise<BinaryManifest> {
   try {
     const raw = await fs.readFile(manifestPath(), 'utf8');
     return BinaryManifestSchema.parse(JSON.parse(raw));
-  } catch {
-    return emptyManifest();
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return emptyManifest();
+    throw error;
   }
+}
+
+/** Discovery can still offer system runtimes if the cache cannot be read.
+ * Mutations must use loadManifest so they never overwrite a damaged catalog. */
+export function readManifest(): Promise<BinaryManifest> {
+  return loadManifest().catch(emptyManifest);
 }
 
 export async function writeManifest(manifest: BinaryManifest): Promise<void> {
@@ -94,27 +101,56 @@ function withManifestMutation<T>(mutation: () => Promise<T>): Promise<T> {
   return run;
 }
 
-export function upsertEntry(entry: ManifestEntry): Promise<void> {
+function publishArtifact(stageDir: string, entry: ManifestEntry): Promise<ManifestEntry> {
   return withManifestMutation(async () => {
-    const manifest = await readManifest();
+    const manifest = await loadManifest();
+    const finalDir = targetDirFor(entry);
+    const installed = ManifestEntrySchema.parse({ ...entry, installedPath: finalDir, addedAt: new Date().toISOString() });
     const key = (e: ManifestEntry): string => `${e.kind}:${e.id}:${e.platform}:${e.arch}:${e.version}`;
     const filtered = manifest.entries.filter((e) => key(e) !== key(entry));
-    filtered.push(ManifestEntrySchema.parse(entry));
-    await writeManifest({ schemaVersion: 1, entries: filtered });
+    await fs.mkdir(dirname(finalDir), { recursive: true });
+    try {
+      await fs.rename(stageDir, finalDir);
+    } catch (error) {
+      if (['EEXIST', 'ENOTEMPTY', 'EPERM'].includes((error as NodeJS.ErrnoException).code ?? '')) {
+        throw new Error(`already installed at ${finalDir}`);
+      }
+      throw error;
+    }
+    try {
+      await writeManifest({ schemaVersion: 1, entries: [...filtered, installed] });
+    } catch (error) {
+      await fs.rename(finalDir, stageDir);
+      throw error;
+    }
+    return installed;
   });
 }
 
 export function removeEntry(kind: ManifestEntry['kind'], id: string, version: string): Promise<void> {
   return withManifestMutation(async () => {
-    const manifest = await readManifest();
+    const manifest = await loadManifest();
     const target = manifest.entries.find(
       (e) => e.kind === kind && e.id === id && e.version === version
     );
     if (!target) throw new Error(`not installed: ${kind}/${id}/${version}`);
     if (!target.installedPath) throw new Error('manifest entry has no installedPath');
-    await fs.rm(target.installedPath, { recursive: true, force: false });
-    const remaining = manifest.entries.filter((e) => e !== target);
-    await writeManifest({ schemaVersion: 1, entries: remaining });
+    const expected = targetDirFor(target);
+    const root = cacheRoot();
+    if (relative(expected, target.installedPath) !== '' ||
+        relative(await fs.realpath(root), await fs.realpath(expected)) !== relative(root, expected)) {
+      throw new Error('manifest path does not match the managed cache directory');
+    }
+    const staged = tmpDir(randomUUID());
+    await fs.mkdir(dirname(staged), { recursive: true });
+    await fs.rename(expected, staged);
+    try {
+      await writeManifest({ schemaVersion: 1, entries: manifest.entries.filter((e) => e !== target) });
+    } catch (error) {
+      await fs.rename(staged, expected);
+      throw error;
+    }
+    await fs.rm(staged, { recursive: true, force: true });
   });
 }
 
@@ -320,6 +356,8 @@ async function hoistSingleRoot(destDir: string): Promise<void> {
 }
 
 export function targetDirFor(entry: ManifestEntry): string {
+  safeImportSegment(entry.id, 'binary id');
+  if (entry.kind !== 'runtime-support') safeImportSegment(entry.version, 'version');
   if (entry.kind === 'runtime') return runtimeDir(entry.id, entry.version);
   if (entry.kind === 'engine') return engineDir(entry.id, entry.version);
   return supportDir(entry.id);
@@ -400,7 +438,7 @@ export async function importLocalArtifact(
     customBuildRequired: false as const
   };
   const finalDir = targetDirFor(entry);
-  const stageDir = tmpDir(`local-${kind}-${id}-${version}`);
+  const stageDir = tmpDir(randomUUID());
   try {
     await fs.access(finalDir).then(
       () => {
@@ -408,7 +446,6 @@ export async function importLocalArtifact(
       },
       () => undefined
     );
-    await fs.rm(stageDir, { recursive: true, force: true });
     await fs.mkdir(stageDir, { recursive: true });
     if (sourceStat.isDirectory()) {
       const executableRelativePath = kind === 'runtime' && id === 'node'
@@ -438,11 +475,7 @@ export async function importLocalArtifact(
         : IMPORT_BINARY_NAME[id];
       if (executableRelativePath !== undefined) await makeExecutable(join(stageDir, executableRelativePath));
     }
-    await fs.mkdir(dirname(finalDir), { recursive: true });
-    await fs.rename(stageDir, finalDir);
-    const installed: ManifestEntry = { ...entry, installedPath: finalDir, addedAt: new Date().toISOString() };
-    await upsertEntry(installed);
-    return installed;
+    return await publishArtifact(stageDir, entry);
   } catch (error) {
     await fs.rm(stageDir, { recursive: true, force: true });
     throw error;
@@ -453,9 +486,8 @@ export async function importLocalArtifact(
  * Full install pipeline. Throws before mutating anything if verification fails.
  */
 export async function installArtifact(req: InstallRequest): Promise<ManifestEntry> {
-  const token = `${req.entry.kind}-${req.entry.id}-${req.entry.version}`;
-  const stageZip = `${tmpDir(token)}.zip`;
-  const stageDir = tmpDir(token);
+  const stageDir = tmpDir(randomUUID());
+  const stageZip = `${stageDir}.zip`;
 
   try {
     const expected = req.source.sha256;
@@ -469,7 +501,7 @@ export async function installArtifact(req: InstallRequest): Promise<ManifestEntr
     }
     // Record-mode (no upstream checksum): the OBSERVED hash becomes the
     // manifest's pinned sha256 for this artifact/version combination.
-    const recordedSha = expected ?? actual;
+    const recordedSha = expected || actual;
 
     if (req.archive === 'file') {
       await fs.mkdir(stageDir, { recursive: true });
@@ -494,28 +526,9 @@ export async function installArtifact(req: InstallRequest): Promise<ManifestEntr
       );
     }
 
-    const finalDir = targetDirFor(req.entry);
-    await fs.mkdir(dirname(finalDir), { recursive: true });
-    try {
-      await fs.rename(stageDir, finalDir);
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'EPERM') {
-        // Windows rename-onto-existing quirk → explicit conflict
-        throw new Error(`already installed at ${finalDir}`);
-      }
-      throw err;
-    }
-
-    const entry: ManifestEntry = {
-      ...req.entry,
-      sha256: recordedSha,
-      installedPath: finalDir,
-      addedAt: new Date().toISOString()
-    };
-    await upsertEntry(entry);
-    return entry;
+    return await publishArtifact(stageDir, { ...req.entry, sha256: recordedSha });
   } finally {
     await fs.rm(stageZip, { force: true });
-    await fs.rm(tmpDir(token), { recursive: true, force: true });
+    await fs.rm(stageDir, { recursive: true, force: true });
   }
 }

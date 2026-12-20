@@ -42,7 +42,7 @@ import {
   type DetectedRuntime,
   type RuntimeId
 } from '../runtimes/runtime-detection.js';
-import { importLocalArtifact, installArtifact, readManifest, removeEntry } from './binary-manager.js';
+import { importLocalArtifact, installArtifact, readManifest, removeEntry, type DownloadProgress } from './binary-manager.js';
 import { hostArch, hostPlatform } from '../platform.js';
 
 export interface BinariesControllerDeps {
@@ -167,7 +167,13 @@ export class BinariesController {
     return { systemRuntimes, systemBrowsers, nvm, installed, availableVersions, availableErrors };
   }
 
+  private installed(entry: ManifestEntry): BinaryInstallResponse {
+    this.deps.emitProgress({ kind: 'runtime', id: entry.id, version: entry.version, receivedBytes: 0, totalBytes: null, done: true });
+    return { ok: true, entry };
+  }
+
   async install(kind: 'runtime' | 'engine', id: string, version?: string): Promise<BinaryInstallResponse> {
+    const onProgress = (progress: DownloadProgress): void => this.deps.emitProgress({ kind: 'runtime', ...progress });
     try {
       if (kind === 'engine') {
         if (id === 'spidermonkey') {
@@ -175,18 +181,14 @@ export class BinariesController {
             throw new Error('SpiderMonkey managed download currently targets Windows x64; import a local build instead');
           }
           const { installSmEngine } = await import('./sm-downloader.js');
-          const entry = await installSmEngine({ onProgress: (p) => this.deps.emitProgress({ kind: 'runtime', id, version: p.totalBytes === null ? '' : id, receivedBytes: p.receivedBytes, totalBytes: p.totalBytes }) });
-          this.deps.emitProgress({ kind: 'runtime', id, version: entry.version, receivedBytes: 0, totalBytes: null, done: true });
-          return { ok: true, entry };
+          return this.installed(await installSmEngine({ onProgress }));
         }
         if (id === 'javascriptcore') {
           if (hostPlatform() !== 'win64' || hostArch() !== 'x64') {
             throw new Error('JavaScriptCore managed download currently targets Windows x64; import a local build instead');
           }
           const { installJscEngine } = await import('./jsc-downloader.js');
-          const entry = await installJscEngine({ onProgress: (p) => this.deps.emitProgress({ kind: 'runtime', id, version: p.totalBytes === null ? '' : id, receivedBytes: p.receivedBytes, totalBytes: p.totalBytes }) });
-          this.deps.emitProgress({ kind: 'runtime', id, version: entry.version, receivedBytes: 0, totalBytes: null, done: true });
-          return { ok: true, entry };
+          return this.installed(await installJscEngine({ onProgress }));
         }
         if (id === 'quickjs' || id === 'graaljs' || id === 'hermes' || id === 'chakra' || id === 'moddable-xs') {
           if (hostPlatform() !== 'win64' || hostArch() !== 'x64') {
@@ -201,32 +203,15 @@ export class BinariesController {
                 : id === 'moddable-xs'
                   ? await buildModdableXsInstall()
                   : await buildChakraInstall();
-          const entry = await installStandalone(built, (p) => this.deps.emitProgress({
-            kind: 'runtime',
-            id,
-            version: p.version,
-            receivedBytes: p.receivedBytes,
-            totalBytes: p.totalBytes
-          }));
-          this.deps.emitProgress({ kind: 'runtime', id, version: entry.version, receivedBytes: 0, totalBytes: null, done: true });
-          return { ok: true, entry };
+          return this.installed(await installStandalone(built, onProgress));
         }
         const { installEngine } = await import('./engine-downloader.js');
         const outcome = await installEngine({
           engineId: id as 'v8' | 'd8-debug',
           ...(version !== undefined ? { version } : {}),
-          onProgress: (p) => {
-            this.deps.emitProgress({
-              kind: 'runtime',
-              id,
-              version: p.version || version || '',
-              receivedBytes: p.receivedBytes,
-              totalBytes: p.totalBytes
-            });
-          }
+          onProgress
         });
-        this.deps.emitProgress({ kind: 'runtime', id, version: outcome.entry.version, receivedBytes: 0, totalBytes: null, done: true });
-        return { ok: true, entry: outcome.entry };
+        return this.installed(outcome.entry);
       }
 
       const normalized = version !== undefined && !version.startsWith('v') ? `v${version}` : (version ?? '');
@@ -239,21 +224,11 @@ export class BinariesController {
           throw new Error('txiki.js managed download currently targets Windows x64; import a local build instead');
         }
         const built = await buildTxikiInstall(progressVersion);
-        const entry = await installStandalone(built, (p) => this.deps.emitProgress({
-          kind: 'runtime',
-          id,
-          version: progressVersion,
-          receivedBytes: p.receivedBytes,
-          totalBytes: p.totalBytes
-        }));
-        this.deps.emitProgress({ kind: 'runtime', id, version: progressVersion, receivedBytes: 0, totalBytes: null, done: true });
-        return { ok: true, entry };
+        return this.installed(await installStandalone(built, onProgress));
       }
       const built =
         id === 'node'
-          ? await buildNodeInstall(normalized, (received, total) => {
-              this.deps.emitProgress({ kind: 'runtime', id, version: progressVersion, receivedBytes: received, totalBytes: total });
-            })
+          ? await buildNodeInstall(normalized)
           : id === 'deno'
             ? await buildDenoInstall(normalized)
             : id === 'bun'
@@ -265,18 +240,9 @@ export class BinariesController {
         entry: built.entry,
         source: { url: built.url, sha256: built.sha256 },
         ...(built.archive !== undefined ? { archive: built.archive } : {}),
-        onProgress: (p) => {
-          this.deps.emitProgress({
-            kind: 'runtime',
-            id,
-            version: progressVersion,
-            receivedBytes: p.receivedBytes,
-            totalBytes: p.totalBytes
-          });
-        }
+        onProgress
       });
-      this.deps.emitProgress({ kind: 'runtime', id, version: progressVersion, receivedBytes: 0, totalBytes: null, done: true });
-      return { ok: true, entry };
+      return this.installed(entry);
     } catch (err) {
       return { ok: false, message: err instanceof Error ? err.message : String(err) };
     }
@@ -292,16 +258,7 @@ export class BinariesController {
     try {
       const normalizedVersion = version?.trim() ?? '';
       if (normalizedVersion === '') throw new Error('version required for local imports');
-      const entry = await importLocalArtifact(kind, id, sourcePath, normalizedVersion);
-      this.deps.emitProgress({
-        kind: 'runtime',
-        id,
-        version: entry.version,
-        receivedBytes: 0,
-        totalBytes: null,
-        done: true
-      });
-      return { ok: true, entry };
+      return this.installed(await importLocalArtifact(kind, id, sourcePath, normalizedVersion));
     } catch (err) {
       return { ok: false, message: err instanceof Error ? err.message : String(err) };
     }

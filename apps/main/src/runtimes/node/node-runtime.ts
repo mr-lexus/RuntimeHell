@@ -51,8 +51,7 @@ export function nodeArtifactName(version: string, platform = nodeTargetPlatform(
 }
 
 export async function buildNodeInstall(
-  version: string,
-  onProgress?: (received: number, total: number | null) => void
+  version: string
 ): Promise<{ entry: Omit<ManifestEntry, 'installedPath' | 'addedAt'>; url: string; sha256: string; archive: 'zip' | 'tar.gz' | 'tar.xz' }> {
   const v = version.startsWith('v') ? version : `v${version}`;
   const platform = hostPlatform();

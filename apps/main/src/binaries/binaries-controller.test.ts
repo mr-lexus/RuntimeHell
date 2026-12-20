@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { BinaryProgressEvent, NvmInfo, RuntimeVersionRow } from '@rh/protocol';
+import { BinaryProgressEventSchema } from '@rh/protocol';
 import { BinariesController } from './binaries-controller.js';
 
 let homeBackup: string | undefined;
@@ -100,6 +101,26 @@ describe('BinariesController.list', () => {
 });
 
 describe('BinariesController.install/remove', () => {
+  it.skipIf(process.platform !== 'win32' || process.arch !== 'x64')('streams the resolved engine version even without Content-Length', async () => {
+    const events: BinaryProgressEvent[] = [];
+    const originalFetch = globalThis.fetch;
+    let index = true;
+    globalThis.fetch = async () => {
+      if (!index) return new Response('invalid zip');
+      index = false;
+      return Response.json({ taskId: '12345678abc' });
+    };
+    try {
+      const response = await makeController(events).install('engine', 'spidermonkey');
+      expect(response.ok).toBe(false);
+      expect(events.map((event) => BinaryProgressEventSchema.parse(event))).toEqual([
+        { kind: 'runtime', id: 'spidermonkey', version: 'latest-12345678', receivedBytes: 11, totalBytes: null }
+      ]);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
   it('reports install failure without throwing on bad checksum source', async () => {
     const events: BinaryProgressEvent[] = [];
     const controller = makeController(events);
