@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import type { HistoryRecord } from '@rh/protocol';
 import { detectSourceLanguage } from '../editor/language-detection';
+import { primaryShortcut } from '../platform-ui';
 
 export interface OpenFile {
   id: string;
@@ -181,7 +182,7 @@ export function restoreRunSnapshot(workspaceId: string, snapshot: Pick<HistoryRe
   const file = ui.files.find((item) => (item.workspaceId ?? 'default') === workspaceId && item.relPath === snapshot.relPath);
   if (file) {
     if (file.content !== snapshot.contentSnapshot) {
-      if ((file.dirty || file.id !== ui.activeFileId) && !window.confirm(`Replace the current contents of ${file.relPath} with this run snapshot?`)) return;
+      if (!window.confirm(`Replace the current contents of ${file.relPath} with this run snapshot?`)) return;
       ui.updateContent(file.id, snapshot.contentSnapshot);
     }
     ui.setActive(file.id);
@@ -199,13 +200,29 @@ export function restoreRunSnapshot(workspaceId: string, snapshot: Pick<HistoryRe
   });
 }
 
-/** Placeholder run-request bus (todo 11 replaces with real executor wiring). */
-type RunListener = () => void;
-const runListeners = new Set<RunListener>();
-export function onRunRequested(cb: RunListener): () => void {
-  runListeners.add(cb);
-  return () => runListeners.delete(cb);
-}
-export function emitRunRequested(): void {
-  for (const cb of runListeners) cb();
+/** Reserve the new path before opening the editor so autosave cannot overwrite an existing file. */
+export async function createSourceTab(workspaceId: string, demoCode?: string): Promise<void> {
+  const stored = await window.api.listFiles({ workspaceId });
+  const ui = useUi.getState();
+  const files = ui.files.filter((file) => (file.workspaceId ?? 'default') === workspaceId);
+  if (demoCode !== undefined) {
+    const demo = files.find((file) => /^analysis-demo(?:-\d+)?\.ts$/.test(file.relPath) && file.content === demoCode);
+    if (demo) {
+      ui.setActive(demo.id);
+      return;
+    }
+  }
+  const occupied = new Set(stored.files.map((file) => file.relPath.toLowerCase()));
+  for (const file of files) occupied.add(file.relPath.toLowerCase());
+  let n = demoCode === undefined ? files.length : 0;
+  let relPath: string;
+  let id: string;
+  do {
+    n++;
+    relPath = demoCode === undefined ? `untitled-${n}.ts` : n === 1 ? 'analysis-demo.ts' : `analysis-demo-${n}.ts`;
+    id = `${workspaceId}:${relPath}`;
+  } while (occupied.has(relPath.toLowerCase()) || files.some((file) => file.id === id));
+  const content = demoCode ?? `// ${relPath} — ${primaryShortcut('Enter')} runs\nconsole.log('hello from tab ${n}');\n`;
+  await window.api.saveFile({ workspaceId, relPath, content, createOnly: true });
+  ui.openFile({ id, workspaceId, relPath, language: 'typescript', content, dirty: false });
 }

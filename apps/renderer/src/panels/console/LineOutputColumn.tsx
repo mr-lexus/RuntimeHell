@@ -618,11 +618,9 @@ export function LineOutputColumn({
   };
 
   const nudgeWidth = (delta: number): void => {
-    setWidth((current) => {
-      const next = Math.min(maxWidthForRegion(containerRef.current), Math.max(WIDTH_MIN, current + delta));
-      try { localStorage.setItem(WIDTH_STORAGE_KEY, String(Math.round(next))); } catch { /* ok */ }
-      return next;
-    });
+    const next = Math.min(maxWidthForRegion(containerRef.current), Math.max(WIDTH_MIN, width + delta));
+    setWidth(next);
+    try { localStorage.setItem(WIDTH_STORAGE_KEY, String(Math.round(next))); } catch { /* session only */ }
   };
 
   const forwardWheel = (event: React.WheelEvent<HTMLDivElement>): void => {

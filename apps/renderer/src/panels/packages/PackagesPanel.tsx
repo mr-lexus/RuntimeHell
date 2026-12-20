@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { PkgSearchRow } from '@rh/protocol';
 import { usePackages, useDebouncedSearch } from '../../state/packages';
+import { getActiveFile } from '../../state/ui';
 import { BlockLoader } from '../../ui/primitives';
 import type { PackageImportController } from '../../editor/package-import';
 
@@ -352,8 +353,6 @@ function NpmLog({ log }: { log: string[] }): React.JSX.Element {
  * stderr/failure lines highlighted.
  */
 export function PackagesPanel({ activeFile, importController }: { activeFile: { id: string; relPath: string; workspaceId?: string } | null; importController: PackageImportController }): React.JSX.Element {
-  const activeFileRef = useRef(activeFile);
-  activeFileRef.current = activeFile;
   const alive = useRef(true);
   const importingRef = useRef(false);
   const [importing, setImporting] = useState<string | null>(null);
@@ -399,7 +398,7 @@ export function PackagesPanel({ activeFile, importController }: { activeFile: { 
   const queryActive = query.trim() !== '';
   const canImport = activeFile !== null && /\.(?:[cm]?[jt]s|[jt]sx)$/i.test(activeFile.relPath) && !/\.d\.[cm]?ts$/i.test(activeFile.relPath);
   const importPackage = async (name: string): Promise<void> => {
-    const file = activeFileRef.current;
+    const file = activeFile;
     if (!file || importingRef.current || usePackages.getState().busy) return;
     const range = usePackages.getState().installed[name];
     importingRef.current = true;
@@ -412,7 +411,8 @@ export function PackagesPanel({ activeFile, importController }: { activeFile: { 
         new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error('Reading package metadata timed out. Try again.')), 15000); })
       ]);
       if (!alive.current) return;
-      if (file.id !== activeFileRef.current?.id || file.relPath !== activeFileRef.current.relPath) throw new Error('The active file changed. Click Import again in the intended file.');
+      const current = getActiveFile();
+      if (file.id !== current?.id || file.relPath !== current.relPath) throw new Error('The active file changed. Click Import again in the intended file.');
       if (usePackages.getState().busy || range !== usePackages.getState().installed[name]) throw new Error('The installed package changed. Wait for package operations to finish and try again.');
       if (!response.ok) throw new Error(response.message);
       const result = importController.insert(file.relPath, response.info, includeExample);

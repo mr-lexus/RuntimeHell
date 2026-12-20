@@ -925,15 +925,13 @@ export function RuntimesPanel(): React.JSX.Element {
     collapsedMap[entry.id] ?? !entry.installable;
 
   const toggleCollapsed = (entry: RuntimeCatalogEntry): void => {
-    setCollapsedMap((prev) => {
-      const next = { ...prev, [entry.id]: !(prev[entry.id] ?? !entry.installable) };
-      try {
-        localStorage.setItem(COLLAPSE_KEY, JSON.stringify(next));
-      } catch {
-        /* storage unavailable — session-only state */
-      }
-      return next;
-    });
+    const next = { ...collapsedMap, [entry.id]: !isCollapsed(entry) };
+    setCollapsedMap(next);
+    try {
+      localStorage.setItem(COLLAPSE_KEY, JSON.stringify(next));
+    } catch {
+      /* storage unavailable — session-only state */
+    }
   };
 
   useEffect(() => {

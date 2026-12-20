@@ -9,6 +9,37 @@ afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 const file = { id: 'work:main.ts', workspaceId: 'work', relPath: 'main.ts', content: 'initial', language: 'typescript', dirty: false };
 
+it('preserves edited and closed demo files and reuses an unchanged demo tab', async () => {
+  const saveFile = vi.fn().mockResolvedValue({ ok: true, bytes: 4 });
+  vi.stubGlobal('window', { api: { listFiles: async () => ({ files: [{ relPath: 'analysis-demo-2.ts' }] }), saveFile } });
+  const { useUi, createSourceTab } = await import('./ui');
+  useUi.getState().openFile({ ...file, id: 'work:analysis-demo.ts', relPath: 'analysis-demo.ts', dirty: true });
+  await createSourceTab('work', 'demo');
+  await createSourceTab('work', 'demo');
+  expect(saveFile).toHaveBeenCalledExactlyOnceWith({ workspaceId: 'work', relPath: 'analysis-demo-3.ts', content: 'demo', createOnly: true });
+  expect(useUi.getState().files).toMatchObject([{ dirty: true, content: 'initial' }, { dirty: false, content: 'demo' }]);
+});
+
+it('does not queue an overwrite when a new tab name was claimed after listing files', async () => {
+  const saveFile = vi.fn().mockRejectedValue(new Error('File already exists'));
+  vi.stubGlobal('window', { api: { listFiles: async () => ({ files: [] }), saveFile } });
+  const { useUi, createSourceTab } = await import('./ui');
+  await expect(createSourceTab('work')).rejects.toThrow('File already exists');
+  await vi.runAllTimersAsync();
+  expect(saveFile).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ createOnly: true }));
+  expect(useUi.getState().files).toEqual([]);
+});
+
+it('asks before replacing a saved active file with older history', async () => {
+  const confirm = vi.fn(() => false);
+  vi.stubGlobal('window', { confirm });
+  const { useUi, restoreRunSnapshot } = await import('./ui');
+  useUi.getState().openFile(file);
+  restoreRunSnapshot('work', { relPath: file.relPath, contentSnapshot: 'older' });
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(useUi.getState().files).toEqual([file]);
+});
+
 it('retains the original tab when renaming to an existing file', async () => {
   vi.stubGlobal('window', { api: { saveFile: vi.fn().mockRejectedValue(new Error('File already exists')) } });
   const { useUi } = await import('./ui');

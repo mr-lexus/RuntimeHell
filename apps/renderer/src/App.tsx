@@ -3,12 +3,11 @@ import { exposeMonacoForTests, setRhTheme } from './editor/monaco-setup';
 import { useMemo } from 'react';
 import { createAtaController, getAtaStatus, onAtaStatus, type AtaStatus } from './editor/ata';
 import { typescriptDefaults } from './editor/monaco-setup';
-import { emitRunRequested, needsFileSave, onRunRequested, useActiveFile, useUi, type DrawerTab, type OpenFile } from './state/ui';
+import { createSourceTab, needsFileSave, useActiveFile, useUi, type DrawerTab, type OpenFile } from './state/ui';
 import type { SelectionInfo } from './editor/selection-service';
 import { resolveRunLanguage, useRun } from './state/run';
 import { useRuntimes } from './state/runtimes';
-import { ANALYSIS_ALL_TYPES, CAPABILITY_FOR_TYPE } from './state/analysis';
-import { useAnalysis } from './state/analysis';
+import { ANALYSIS_ALL_TYPES, CAPABILITY_FOR_TYPE, useAnalysis } from './state/analysis';
 import { useSettings, DEFAULT_RENDERER_SETTINGS, waitForSettingsWrites } from './state/settings';
 import { usePerformance } from './state/performance';
 import type { PaletteCommand } from './ui/CommandPalette';
@@ -20,6 +19,7 @@ import { ANALYSIS_DEMO_CODE } from './panels/analysis/analysis-demo';
 import { primaryShortcut } from './platform-ui';
 
 const WORKSPACE_ID = 'default';
+const EMPTY_OUTPUT = {};
 
 const DARK_THEME_MODES = new Set(['dark', 'midnight', 'forest', 'amethyst', 'cinder']);
 
@@ -219,23 +219,11 @@ export function App(): React.JSX.Element {
       }
       setSessionRestored(true);
     })().catch((error: unknown) => { if (!disposed) setStatus(`Could not restore session: ${String(error)}`); });
-    // Real executor wiring (todo 11): Ctrl+Enter and toolbar both funnel into
-    // the run store; streamed events update it via the preload bridge.
-    const offRun = onRunRequested(() => {
-      const layout = useSettings.getState().settings.layout;
-      if (!layout.focusMode && !layout.drawerOpen) {
-        setDrawerTab('console');
-        setDrawerOpen(true);
-        void useSettings.getState().patch({ layout: { drawerTab: 'console', drawerOpen: true } });
-      }
-      void useRun.getState().requestStart();
-    });
     const offEvents = window.api?.onRunEvent((event) => useRun.getState().handleEvent(event));
     const offAnalysis = window.api?.onAnalysisEvent((event) => useAnalysis.getState().handleEvent(event));
     const offPerformance = usePerformance.getState().bindEvents();
     return () => {
       disposed = true;
-      offRun();
       offEvents?.();
       offAnalysis?.();
       offPerformance?.();
@@ -245,8 +233,8 @@ export function App(): React.JSX.Element {
   // ATA (todo 14): debounced type acquisition for imports + status chip.
   const ataRef = useRef<ReturnType<typeof createAtaController> | null>(null);
   const [ataStatus, setAtaStatus] = useState<AtaStatus>(getAtaStatus());
-  const inlineByLine = useRun((s) => s.inlineByLine);
-  const resultByLine = useRun((s) => s.resultByLine);
+  const inlineByLine = useRun((s) => s.runFileId === activeFileId ? s.inlineByLine : EMPTY_OUTPUT);
+  const resultByLine = useRun((s) => s.runFileId === activeFileId ? s.resultByLine : EMPTY_OUTPUT);
   const [showOutputColumn, setShowOutputColumn] = useState<boolean>(DEFAULT_RENDERER_SETTINGS.editor.inlineInspector);
   const [scrollTop, setScrollTop] = useState(0);
   const [lineCount, setLineCount] = useState(1);
@@ -356,50 +344,11 @@ export function App(): React.JSX.Element {
     if (activeFile) saveFile(activeFile, content);
   };
 
-  const loadAnalysisDemo = (): void => {
-    const demoId = `${WORKSPACE_ID}:analysis-demo.ts`;
-    const existing = useUi.getState().files.find((file) => file.id === demoId);
-    if (existing !== undefined) {
-      updateContent(existing.id, ANALYSIS_DEMO_CODE);
-      setActive(existing.id);
-    } else {
-      openFile({
-        id: demoId,
-        relPath: 'analysis-demo.ts',
-        language: 'typescript',
-        content: ANALYSIS_DEMO_CODE,
-        dirty: true
-      });
-    }
-    setDrawerTab('analysis');
-    setDrawerOpen(true);
+  const createTab = (): void => {
+    void createSourceTab(WORKSPACE_ID).catch((error: unknown) => setStatus(`Could not create tab: ${String(error)}`));
   };
-
-  // Tab management: create a fresh untitled tab, close existing ones.
-  const createTab = async (): Promise<void> => {
-    let occupied: Set<string>;
-    try {
-      const stored = await window.api.listFiles({ workspaceId: WORKSPACE_ID });
-      occupied = new Set(stored.files.map((file) => file.relPath.toLowerCase()));
-    } catch (error) {
-      setStatus(`Could not create tab: ${String(error)}`);
-      return;
-    }
-    const files = useUi.getState().files;
-    for (const file of files) occupied.add(file.relPath.toLowerCase());
-    let n = files.length + 1;
-    let id = `${WORKSPACE_ID}:untitled-${n}.ts`;
-    while (occupied.has(`untitled-${n}.ts`) || files.some((f) => f.id === id)) {
-      n += 1;
-      id = `${WORKSPACE_ID}:untitled-${n}.ts`;
-    }
-    openFile({
-      id,
-      relPath: `untitled-${n}.ts`,
-      language: 'typescript',
-      content: `// untitled-${n}.ts — ${primaryShortcut('Enter')} runs\nconsole.log('hello from tab ${n}');\n`,
-      dirty: true
-    });
+  const loadAnalysisDemo = (): void => {
+    void createSourceTab(WORKSPACE_ID, ANALYSIS_DEMO_CODE).catch((error: unknown) => setStatus(`Could not load demo: ${String(error)}`));
   };
 
   const applySettingsPatch = (patch: SettingsPatch): void => {
@@ -430,9 +379,14 @@ export function App(): React.JSX.Element {
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [appSettings.editor.vimMode]);
+  const runCurrentFile = (): void => {
+    const { layout } = useSettings.getState().settings;
+    if (!layout.focusMode && !layout.drawerOpen) applySettingsPatch({ layout: { drawerTab: 'console', drawerOpen: true } });
+    void useRun.getState().requestStart();
+  };
   const commands: readonly PaletteCommand[] = [
     ...files.map((file) => ({ id: `file-${file.id}`, label: file.relPath, category: 'Open files', run: () => { setWorkspaceView('editor'); setActive(file.id); } })),
-    { id: 'run', label: 'Run current file', category: 'Execution', shortcut: primaryShortcut('Enter'), enabled: Boolean(activeFile) && phase === 'idle', run: () => emitRunRequested() },
+    { id: 'run', label: 'Run current file', category: 'Execution', shortcut: primaryShortcut('Enter'), enabled: Boolean(activeFile) && phase === 'idle', run: runCurrentFile },
     { id: 'cancel', label: 'Cancel active run', category: 'Execution', enabled: phase !== 'idle', run: () => void requestCancel() },
     { id: 'save', label: 'Save current file', category: 'File', shortcut: primaryShortcut('S'), enabled: Boolean(activeFile), run: () => { if (activeFile) onSave(activeFile.content); } },
     { id: 'new-tab', label: 'New untitled tab', category: 'File', shortcut: primaryShortcut('N'), run: createTab },
@@ -458,7 +412,7 @@ export function App(): React.JSX.Element {
     onOpenSettings={() => setWorkspaceView('settings')}
     onSetActive={setActive} onCloseFile={closeFile} onMoveFile={moveFile}
     onRenameFile={async (id, path) => await renameFile(id, path) ? null : useUi.getState().saveErrors[id] ?? 'Could not rename this tab.'} onCreateTab={createTab}
-    onRun={() => emitRunRequested()} onSave={onSave} onSaveFile={(file) => saveFile(file)}
+    onRun={runCurrentFile} onSave={onSave} onSaveFile={(file) => saveFile(file)}
     onChange={(value, source) => {
       if (activeFile) {
         updateContent(activeFile.id, value);

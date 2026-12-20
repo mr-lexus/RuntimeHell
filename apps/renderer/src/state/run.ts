@@ -58,7 +58,6 @@ interface RunState {
   timeoutMs: number;
   lines: ConsoleLine[];
   reports: CapturedReport[];
-  inlineConsole: InlineConsoleEntry[];
   inlineByLine: Record<number, InlineConsoleEntry[]>;
   resultByLine: Record<number, SerializedValue>;
   lastExit: LastExit | null;
@@ -136,7 +135,6 @@ export const useRun = create<RunState>((set, get) => ({
   timeoutMs: 5000,
   lines: [],
   reports: [],
-  inlineConsole: [],
   inlineByLine: {},
   resultByLine: {},
   lastExit: null,
@@ -148,16 +146,14 @@ export const useRun = create<RunState>((set, get) => ({
   setTimeoutMs: (ms) => set({ timeoutMs: ms }),
 
   setAutoRun: (v) => {
-    if (!v && debounceTimer !== null) {
-      clearTimeout(debounceTimer);
-      debounceTimer = null;
-    }
+    if (!v) get().cancelScheduledRun();
     set({ autoRun: v });
   },
 
   setLang: (lang) => set({ lang }),
 
   requestStart: async () => {
+    get().cancelScheduledRun();
     const bridge = api();
     if (!bridge) {
       set({ notice: 'runtime bridge unavailable' });
@@ -171,7 +167,7 @@ export const useRun = create<RunState>((set, get) => ({
       set({ notice: 'no file open' });
       return;
     }
-    set({ phase: 'running', runId: null, runFileId: file.id, lines: [], reports: [], inlineConsole: [], inlineByLine: {}, resultByLine: {}, lastExit: null, notice: null, pendingEvents: [] });
+    set({ phase: 'running', runId: null, runFileId: file.id, lines: [], reports: [], inlineByLine: {}, resultByLine: {}, lastExit: null, notice: null, pendingEvents: [] });
     const rt = useRuntimes.getState();
     const language = resolveRunLanguage(get().lang, file);
     let response: RunStartResponse;
@@ -218,9 +214,13 @@ export const useRun = create<RunState>((set, get) => ({
 
   scheduleAutoRun: () => {
     if (!get().autoRun) return;
-    if (debounceTimer !== null) clearTimeout(debounceTimer);
+    get().cancelScheduledRun();
+    const file = getActiveFile();
+    if (!file) return;
     debounceTimer = setTimeout(() => {
       debounceTimer = null;
+      const current = getActiveFile();
+      if (current?.id !== file.id || current.relPath !== file.relPath || current.content !== file.content) return;
       void get().requestStart();
     }, AUTORUN_DEBOUNCE_MS);
   },
@@ -264,7 +264,7 @@ export const useRun = create<RunState>((set, get) => ({
         const byLine = { ...state.inlineByLine };
         const existing = byLine[entry.line] ?? [];
         byLine[entry.line] = [...existing, entry];
-        set({ inlineConsole: [...state.inlineConsole, entry], inlineByLine: byLine });
+        set({ inlineByLine: byLine });
         // Classic console text arrives via the normal stdout pump (bootstrap
         // echoes 'L{line}: {text}'), so no duplicate push here.
         break;
@@ -296,5 +296,5 @@ export const useRun = create<RunState>((set, get) => ({
     }
   },
 
-  clearConsole: () => set({ lines: [], inlineConsole: [], inlineByLine: {}, notice: null })
+  clearConsole: () => set({ lines: [], inlineByLine: {}, notice: null })
 }));

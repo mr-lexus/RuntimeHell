@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import * as monaco from 'monaco-editor';
 import type { AppSettings } from '@rh/protocol';
 import { getSelectionInfo, type SelectionInfo } from './selection-service';
@@ -146,7 +146,7 @@ export function CodeEditor(props: CodeEditorProps): React.JSX.Element {
   const vimStatusRef = useRef<HTMLDivElement | null>(null);
   const capKeysRef = useRef<Map<AnalyzeType, monaco.editor.IContextKey<boolean>>>(new Map());
   const propsRef = useRef(props);
-  propsRef.current = props;
+  useLayoutEffect(() => { propsRef.current = props; }, [props]);
   const vimRef = useRef<VimModeController | null>(null);
   const currentLineNumberDecorationsRef = useRef<string[]>([]);
   const [vimMode, setVimMode] = useState<VimMode>('normal');
