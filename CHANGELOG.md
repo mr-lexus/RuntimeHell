@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.0-beta.3 - 2026-12-20
+
+- Keep auto-run and editor markers on the source tab. Running manually cancels a queued auto-run.
+- Create new tabs and analysis examples without overwriting existing files. Ask before restoring different content from History.
+- Stop cancelled Performance Lab experiments before launching a child and clean up temporary files after preparation errors.
+- Keep managed installations and their manifest consistent on write failures. Check the removal path and report engine download progress with the resolved version.
+- Remove unused prototypes and duplicate console state. Update build and editor dependencies.
+- Add direct downloads for all seven desktop packages and checksums to the English and Russian website.
+
 ## 0.1.0-beta.2 - 2026-11-22
 
 - Run TypeScript with the bundled native compiler in packaged desktop builds.
