@@ -21,15 +21,15 @@ RuntimeHell is a Windows-first desktop playground for developers who want to run
 
 ## Beta downloads
 
-**[Choose a download](https://mr-lexus.github.io/RuntimeHell/#download)** · **[Release notes for 0.1.0-beta.2](https://github.com/mr-lexus/RuntimeHell/releases/tag/v0.1.0-beta.2)**
+**[Choose a download](https://mr-lexus.github.io/RuntimeHell/#download)** · **[Release notes for 0.1.0-beta.3](https://github.com/mr-lexus/RuntimeHell/releases/tag/v0.1.0-beta.3)**
 
 Native GitHub Actions builds provide Windows x64 (NSIS), macOS Intel/Apple Silicon (DMG/ZIP), and Linux x64 (AppImage/DEB). Each release includes SHA-256 checksums. Builds are currently unsigned and macOS packages are not notarized.
 
-Beta.2 fixes TypeScript execution in the installed app and improves tab saving, run history, and type checking for package imports. It also restores managed JavaScriptCore installation on Windows x64.
+Beta.3 keeps auto-run on the edited tab, protects existing files when opening examples, and handles cancelled benchmarks and failed runtime installations.
 
 ### Release pipeline
 
-Pushing a version tag such as `v0.1.0-beta.2` starts the release workflow. It validates the version, runs lint, type checks and tests, then packages the app and checks TypeScript execution in each packaged build. The workflow uploads the installers to a draft before publishing the prerelease. The regular [CI workflow](.github/workflows/ci.yml) also checks pushes and pull requests.
+Pushing a version tag such as `v0.1.0-beta.3` starts the release workflow. It validates the version, runs lint, type checks and tests, then packages the app and checks TypeScript execution in each packaged build. The workflow uploads the installers to a draft before publishing the prerelease. The regular [CI workflow](.github/workflows/ci.yml) also checks pushes and pull requests.
 
 | Platform | Runner | Artifacts |
 | --- | --- | --- |

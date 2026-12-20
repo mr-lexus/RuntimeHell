@@ -1,5 +1,5 @@
 // Keep download links on the published release while a new version is being built.
-export const publishedVersion = '0.1.0-beta.2';
+export const publishedVersion = '0.1.0-beta.3';
 
 export const content = {
   en: {
@@ -25,9 +25,9 @@ export const content = {
     ],
     releaseTitle: 'What’s new in',
     releaseHighlights: [
-      ['TypeScript in the installed app', 'Run TypeScript with the bundled compiler. Monaco uses downloaded types to check package imports.'],
-      ['Safer editing', 'Pending edits save on reload and exit. If saving fails, the editor keeps your text available for retry.'],
-      ['JavaScriptCore on Windows x64', 'Install the shell from WebKit’s Windows builds and inspect bytecode for your functions.']
+      ['Auto-run stays with your code', 'An edit in one tab no longer runs code from another. Running manually cancels the queued auto-run.'],
+      ['Your files stay intact', 'The analysis example opens under a free filename. History asks before replacing your code with a saved snapshot.'],
+      ['Stop before a benchmark starts', 'Stop a comparison during setup to prevent it from launching. Performance Lab also cleans up temporary files after compilation errors.']
     ],
     downloadTitle: 'Download RuntimeHell', downloadText: 'Choose a build for your operating system and processor.',
     downloadNames: ['Windows', 'macOS · Apple Silicon', 'macOS · Intel', 'Linux'],
@@ -65,9 +65,9 @@ export const content = {
     ],
     releaseTitle: 'Что нового в',
     releaseHighlights: [
-      ['TypeScript в установленной программе', 'Встроенный компилятор запускает TypeScript, а Monaco проверяет импорты по загруженным определениям типов.'],
-      ['Сохранение правок', 'Редактор сохраняет изменения при перезагрузке и выходе. При ошибке записи текст остаётся доступен для повторного сохранения.'],
-      ['JavaScriptCore на Windows x64', 'Установи движок из сборок WebKit для Windows и посмотри байткод своих функций.']
+      ['Автозапуск учитывает вкладку', 'Правки в одной вкладке больше не запускают код из другой. Ручной запуск отменяет запланированный повтор.'],
+      ['Защита файлов от перезаписи', 'Пример анализа открывается под свободным именем. Перед заменой кода из истории редактор запрашивает подтверждение.'],
+      ['Остановка до начала замеров', 'Отмени сравнение во время подготовки, и Performance Lab не запустит тест. После ошибки компиляции временные файлы удаляются.']
     ],
     downloadTitle: 'Скачать RuntimeHell', downloadText: 'Выбери сборку для своей операционной системы и процессора.',
     downloadNames: ['Windows', 'macOS · Apple Silicon', 'macOS · Intel', 'Linux'],
