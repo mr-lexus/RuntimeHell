@@ -12,12 +12,17 @@ allowBuilds:
 verifyDepsBeforeRun: false
 
 overrides:
+  # Windows ships NSIS only. Squirrel pulls in the obsolete temp/rimraf/glob chain.
+  'app-builder-lib>electron-builder-squirrel-windows': '-'
+  '@electron/asar': 4.3.4
   'brace-expansion@<2': 1.1.21
   'brace-expansion@>=2 <3': 2.1.7
   'brace-expansion@>=4': 5.0.12
-  dompurify: ^3.4.17
+  dompurify: ^3.5.0
   fast-uri: 3.1.9
   http-cache-semantics: 4.3.0
-  'minimatch@>=7 <11': 11.0.9
+  'minimatch@>=7 <12': 11.0.19
+  'semver@>=7 <8': 7.8.6
+  'tar@7': 8.1.10
   'undici@>=6 <7': 6.29.1
   'undici@>=7': 7.30.2
