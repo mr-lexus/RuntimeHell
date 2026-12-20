@@ -1,6 +1,6 @@
-# Platform compatibility (alpha)
+# Platform compatibility
 
-RuntimeHell is developed on Windows, so the alpha release includes an explicit cross-platform audit before packaging.
+Windows is the primary development platform. The beta also builds and tests native packages for Linux and for both Intel and Apple Silicon Macs.
 
 | Area | Windows | macOS | Linux |
 | --- | --- | --- | --- |
@@ -39,4 +39,4 @@ Engine downloads are intentionally conservative. V8 canary artifacts are enabled
 
 ## CI/release gates
 
-Every pull request and push to `main` runs lint, full typecheck, tests, a production build, and the native Electron smoke test on Windows, macOS, and Linux. Pushing an alpha tag matching `package.json` (for example `v0.1.0-alpha.8`) repeats the native smoke on each packaging runner, packages all release targets, and creates a GitHub prerelease. Release artifacts are unsigned in this alpha; macOS packages are not notarized.
+Pull requests and pushes to `main` or `master` run lint, type checks, a production build, tests and a native Electron smoke test across all four targets. Pushing a prerelease tag matching `package.json` starts packaging. Each packaged app must run a TypeScript snippet before the release workflow uploads its installers. Release artifacts are unsigned, and macOS packages are unnotarized.

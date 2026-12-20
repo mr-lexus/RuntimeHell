@@ -21,20 +21,22 @@ RuntimeHell is a Windows-first desktop playground for developers who want to run
 
 ## Beta downloads
 
-**[Visit the product website](https://mr-lexus.github.io/RuntimeHell/)** · **[Download 0.1.0-beta.2](https://github.com/mr-lexus/RuntimeHell/releases/tag/v0.1.0-beta.2)**
+**[Choose a download](https://mr-lexus.github.io/RuntimeHell/#download)** · **[Release notes for 0.1.0-beta.2](https://github.com/mr-lexus/RuntimeHell/releases/tag/v0.1.0-beta.2)**
 
 Native GitHub Actions builds provide Windows x64 (NSIS), macOS Intel/Apple Silicon (DMG/ZIP), and Linux x64 (AppImage/DEB). Each release includes SHA-256 checksums. Builds are currently unsigned and macOS packages are not notarized.
 
+Beta.2 fixes TypeScript execution in the installed app and improves tab saving, run history, and type checking for package imports. It also restores managed JavaScriptCore installation on Windows x64.
+
 ### Release pipeline
 
-Pushing a version tag such as `v0.1.0-beta.2` starts the release workflow. It validates the version, runs lint/typecheck/tests, builds on native Windows, Linux, and macOS runners, then uploads all installers to a draft before publishing the prerelease. The regular [CI workflow](.github/workflows/ci.yml) also checks pushes and pull requests.
+Pushing a version tag such as `v0.1.0-beta.2` starts the release workflow. It validates the version, runs lint, type checks and tests, then packages the app and checks TypeScript execution in each packaged build. The workflow uploads the installers to a draft before publishing the prerelease. The regular [CI workflow](.github/workflows/ci.yml) also checks pushes and pull requests.
 
 | Platform | Runner | Artifacts |
 | --- | --- | --- |
 | Windows x64 | `windows-latest` | NSIS `.exe` installer |
 | Linux x64 | `ubuntu-latest` | AppImage and DEB |
 | macOS x64 | `macos-15-intel` | DMG and ZIP |
-| macOS arm64 | `macos-14` | DMG and ZIP |
+| macOS arm64 | `macos-15` | DMG and ZIP |
 
 See [platform compatibility](docs/platform-compatibility.md) for the tested native paths, runtime discovery behavior, and known engine limitations.
 

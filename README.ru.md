@@ -21,20 +21,22 @@ RuntimeHell — Windows-first приложение для разработчик
 
 ## Загрузки бета-версии
 
-**[Сайт проекта](https://mr-lexus.github.io/RuntimeHell/ru/)** · **[Скачать 0.1.0-beta.2](https://github.com/mr-lexus/RuntimeHell/releases/tag/v0.1.0-beta.2)**
+**[Выбрать сборку](https://mr-lexus.github.io/RuntimeHell/ru/#download)** · **[Список изменений 0.1.0-beta.2](https://github.com/mr-lexus/RuntimeHell/releases/tag/v0.1.0-beta.2)**
 
-GitHub Actions собирает приложение на нативных runner'ах: Windows x64 (NSIS), macOS Intel и Apple Silicon (DMG/ZIP), Linux x64 (AppImage/DEB). В релиз включены контрольные суммы SHA-256. Сборки пока не подписываются, macOS — без notarization.
+GitHub Actions собирает приложение для Windows x64 (NSIS), macOS на Intel и Apple Silicon (DMG и ZIP) и Linux x64 (AppImage и DEB). В релиз включены контрольные суммы SHA-256. Сборки распространяются без цифровой подписи, а сборки macOS также без нотариального заверения Apple.
+
+В beta.2 исправлен запуск TypeScript в установленной программе. Обновлены сохранение вкладок, история запусков и проверка типов импортированных пакетов. В Windows x64 снова доступна установка JavaScriptCore из каталога движков.
 
 ### Процесс релиза
 
-Отправка тега, например `v0.1.0-beta.2`, запускает release-workflow. Он проверяет версию, выполняет lint/typecheck/тесты, собирает приложение на Windows, Linux и macOS, загружает установщики в черновик и только после этого публикует prerelease. Обычный [CI-workflow](.github/workflows/ci.yml) также проверяет push и pull request'ы.
+Отправка тега, например `v0.1.0-beta.2`, запускает релизную сборку. GitHub Actions проверяет версию, код, типы и тесты, затем упаковывает приложение и проверяет запуск TypeScript в каждой сборке. Установщики загружаются в черновик перед публикацией предварительного релиза. Изменения веток и pull request также проходят [проверки CI](.github/workflows/ci.yml).
 
 | Платформа | Runner | Артефакты |
 | --- | --- | --- |
 | Windows x64 | `windows-latest` | NSIS-инсталлятор `.exe` |
 | Linux x64 | `ubuntu-latest` | AppImage и DEB |
 | macOS x64 | `macos-15-intel` | DMG и ZIP |
-| macOS arm64 | `macos-14` | DMG и ZIP |
+| macOS arm64 | `macos-15` | DMG и ZIP |
 
 Подробности о нативных путях, обнаружении runtime-сред и известных ограничениях движков собраны в документе [совместимость платформ](docs/platform-compatibility.md).
 

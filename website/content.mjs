@@ -1,72 +1,85 @@
+// Keep download links on the published release while a new version is being built.
+export const publishedVersion = '0.1.0-beta.2';
+
 export const content = {
   en: {
-    title: 'RuntimeHell — See what your JavaScript is really doing',
-    description: 'A compact desktop workbench for JavaScript and TypeScript. Run Node.js, Deno, Bun and Chromium, inspect live results, and compare performance.',
+    title: 'RuntimeHell — JavaScript and TypeScript workbench',
+    description: 'Run JavaScript and TypeScript in Node.js, Deno, Bun or Chromium. Inspect values beside your code, explore engine output and compare performance.',
     nav: ['The workbench', 'Inside the app', 'Download'], lang: 'Language', skip: 'Skip to content',
-    badge: 'PUBLIC BETA · BUILT FOR THE CURIOUS', hero: ['Your code.', 'Nothing hidden.'],
-    intro: 'Run it. Inspect it. Understand it. A focused JavaScript & TypeScript workbench that puts the answers right beside your code.',
+    hero: ['Run, inspect,', 'and compare.'],
+    intro: 'A desktop workbench for JavaScript and TypeScript. See values beside the code, compare runtimes and explore the output of V8, SpiderMonkey and JavaScriptCore.',
     cta: 'Get the beta', source: 'Explore the source', platforms: 'Windows · macOS · Linux',
     caption: 'Real code. Real results. No console.log required.', screenAlt: 'RuntimeHell running TypeScript with an expanded object and its prototype beside the source',
-    runtimeLabel: 'ONE WORKSPACE. FOUR WAYS TO RUN.',
-    manifesto: ['Less interface.', 'More insight.'], manifestoText: 'The editor gets the room. The tools are there when you need them. Move from a quick idea to a deeper experiment without losing your train of thought.',
-    featureIntro: '01 / SEE THROUGH YOUR CODE', featureTitle: 'The value is in the details.', featureText: 'Objects, arrays, hidden properties and prototype chains — right next to their source lines. Expand a value to explore it. Keep writing without a wall of console logs.',
+    runtimeLabel: 'Execution runtimes',
+    featureIntro: 'Values', featureTitle: 'See values beside the code', featureText: 'Expand objects and arrays next to their source lines. Inspect hidden properties and prototype chains directly in the editor.',
     featureBullets: ['Top-level values, no logging ceremony', 'Destructuring and multiple values per line', 'Accessor markers instead of surprise getter calls'],
-    perfIntro: '02 / MEASURE, DON’T GUESS', perfTitle: 'Turn “I think” into a comparison.', perfText: 'Capture code samples. Choose runtimes and optimizer profiles. Compare median time, throughput and distributions in one Performance Lab.',
+    perfIntro: 'Performance Lab', perfTitle: 'Compare code and runtimes', perfText: 'Turn selections into benchmark cases. Choose runtimes and available optimizer profiles, then compare median time, throughput and the distribution of measurements.',
     perfCaption: 'An actual local benchmark. Results depend on your code, runtime and machine.', perfAlt: 'Performance Lab comparing two real JavaScript benchmark samples with results and a bar chart',
-    layoutIntro: '03 / MAKE ROOM TO THINK', layoutTitle: 'A workspace that fits you.', layoutText: 'A quiet editor or a side-by-side investigation. Choose a layout, move the tools, adjust density, or switch to focus mode. Your code stays at the center.', layoutAlt: 'RuntimeHell layout controls with Code, Run and Analyze presets',
-    moreTitle: 'Small surface. Serious tools.',
+    layoutIntro: 'Layout', layoutTitle: 'Arrange your workspace', layoutText: 'Switch between layouts for editing, running and analysis. Move the tool panels, change the interface density or use focus mode.', layoutAlt: 'RuntimeHell layout controls with Code, Run and Analyze presets',
+    moreTitle: 'More tools in the workbench',
     tools: [
       ['{ }', 'Engine internals', 'Explore AST, bytecode, IR and optimization traces when your engine build supports them.'],
-      ['↳', 'Packages → code', 'Install a dependency, insert an import, and bring in a commented README example. One Undo takes it back.'],
+      ['↳', 'Workspace packages', 'Install dependencies per workspace, insert an import with an optional README example, and get type definitions in the editor.'],
       ['⌘', 'Keyboard first', 'Monaco editing, a command palette and an optional LazyVim-style keymap profile.'],
-      ['◐', 'Your kind of focus', 'Themes, accents, density, reduced motion and a layout that remembers how you work.']
+      ['◐', 'Saved sessions', 'Restore your tabs and layout, and open the Console history to see completed runs in the current workspace.']
     ],
-    downloadEyebrow: 'READY FOR YOUR NEXT EXPERIMENT?', downloadTitle: 'Go from “what if” to “now I see”.', downloadText: 'Free, open-source, and ready to explore. Choose your platform and help shape the beta.',
-    downloadNames: ['Windows', 'macOS · Apple Silicon', 'macOS · Intel', 'Linux'], downloadDetails: ['x64 · Installer', 'arm64 · DMG', 'x64 · DMG', 'x64 · AppImage'],
-    allDownloads: 'All downloads & release notes', checksums: 'SHA-256 checksums',
-    cautionTitle: 'A beta, with clear boundaries.', caution: 'Installers are unsigned; macOS builds are not notarized. Your OS may show a security warning. RuntimeHell runs code with your account’s permissions — it is not a security sandbox. Run only code you trust. Engine capabilities vary by platform and build.',
-    faqTitle: 'A few things worth knowing.',
+    releaseTitle: 'What’s new in',
+    releaseHighlights: [
+      ['TypeScript in the installed app', 'Run TypeScript with the bundled compiler. Monaco uses downloaded types to check package imports.'],
+      ['Safer editing', 'Pending edits save on reload and exit. If saving fails, the editor keeps your text available for retry.'],
+      ['JavaScriptCore on Windows x64', 'Install the shell from WebKit’s Windows builds and inspect bytecode for your functions.']
+    ],
+    downloadTitle: 'Download RuntimeHell', downloadText: 'Choose a build for your operating system and processor.',
+    downloadNames: ['Windows', 'macOS · Apple Silicon', 'macOS · Intel', 'Linux'],
+    installer: 'EXE installer', deb: 'DEB package', releaseNotes: 'Full release notes', checksums: 'SHA-256 checksums',
+    cautionTitle: 'Before installing', caution: 'The builds are unsigned and macOS builds are unnotarized. Your OS may show a security warning. RuntimeHell executes code with your account’s permissions. Run only code you trust.',
+    faqTitle: 'Getting started',
     faq: [
-      ['Is this a replacement for my IDE?', 'Think of it as a dedicated place to explore a snippet, inspect a value, compare runtimes or investigate engine behavior. It complements your main editor.'],
+      ['How do I run my first snippet?', 'Open RuntimeHell, select Chromium in the runtime picker and run the sample with Ctrl+Enter on Windows or Linux, or Cmd+Enter on macOS. Expand a value beside the source or open Console to see output and run history.'],
       ['Does Values inspect every local variable?', 'Values captures top-level expressions and declarations when code runs. Results are snapshots, not a full debugger trace. Very large trees are bounded, and getters are not evaluated automatically.'],
       ['Are all runtimes and engines bundled?', 'Embedded Chromium is included. Other runtimes can use detected local installations or supported managed downloads. Analysis needs a compatible engine build; not every catalog entry supports every feature.'],
       ['What does beta mean here?', 'The main workflows are ready for testing, but bugs and platform-specific limitations remain possible. Keep backups of important workspaces and report reproducible issues on GitHub.']
     ],
-    footer: 'For developers who want to know why.', issues: 'Report an issue', privacy: 'No analytics. No account required.', close: 'Close screenshot', enlarge: 'View full screenshot', github: 'GitHub repository'
+    issues: 'Report an issue', close: 'Close screenshot', enlarge: 'View full screenshot', github: 'GitHub repository'
   },
   ru: {
-    title: 'RuntimeHell — Посмотри, что на самом деле делает твой JavaScript',
-    description: 'Компактная среда для JavaScript и TypeScript: Node.js, Deno, Bun и Chromium, значения рядом с кодом и сравнение производительности.',
+    title: 'RuntimeHell — среда для JavaScript и TypeScript',
+    description: 'Запускайте JavaScript и TypeScript в Node.js, Deno, Bun и Chromium. Смотрите значения рядом с кодом, исследуйте вывод движков и сравнивайте производительность.',
     nav: ['Рабочая среда', 'Возможности', 'Скачать'], lang: 'Язык', skip: 'К содержимому',
-    badge: 'ПУБЛИЧНАЯ БЕТА · ДЛЯ ТЕХ, КОМУ ИНТЕРЕСНО', hero: ['Твой код.', 'Всё на виду.'],
-    intro: 'Запускай. Исследуй. Понимай. Среда для JavaScript и TypeScript, в которой ответы находятся прямо рядом с кодом.',
+    hero: ['Запускай код.', 'Сравнивай.'],
+    intro: 'Настольная среда для JavaScript и TypeScript. Смотри значения рядом с кодом, сравнивай среды выполнения и исследуй вывод V8, SpiderMonkey и JavaScriptCore.',
     cta: 'Скачать бету', source: 'Посмотреть исходники', platforms: 'Windows · macOS · Linux',
     caption: 'Настоящий код. Настоящие результаты. Без console.log.', screenAlt: 'TypeScript в RuntimeHell: раскрытый объект и его прототип рядом с исходным кодом',
-    runtimeLabel: 'ОДНА СРЕДА. ЧЕТЫРЕ СПОСОБА ЗАПУСКА.',
-    manifesto: ['Меньше интерфейса.', 'Больше понимания.'], manifestoText: 'Редактору — максимум места. Инструменты — под рукой, когда нужны. От быстрой идеи до глубокого эксперимента, не теряя ход мысли.',
-    featureIntro: '01 / СМОТРИ СКВОЗЬ КОД', featureTitle: 'Всё дело в деталях.', featureText: 'Объекты, массивы, скрытые свойства и цепочки прототипов — рядом со строками кода. Раскрой значение и изучай дальше. Без стены из console.log.',
+    runtimeLabel: 'Среды выполнения',
+    featureIntro: 'Values', featureTitle: 'Значения рядом с кодом', featureText: 'Раскрывай объекты и массивы рядом с их строками. Скрытые свойства и цепочки прототипов видны прямо в редакторе.',
     featureBullets: ['Значения верхнего уровня без лишнего логирования', 'Деструктуризация и несколько значений на строке', 'Геттеры помечаются, а не вызываются неожиданно'],
-    perfIntro: '02 / ИЗМЕРЯЙ, А НЕ ГАДАЙ', perfTitle: 'Вместо «кажется» — сравнение.', perfText: 'Выдели фрагменты. Выбери среды и профили оптимизации. Сравни медиану, пропускную способность и распределение замеров в Performance Lab.',
+    perfIntro: 'Performance Lab', perfTitle: 'Сравнивай код и среды', perfText: 'Создавай тесты производительности из выделенных фрагментов. Выбирай среды и доступные профили оптимизации, затем сравнивай медиану, пропускную способность и распределение замеров.',
     perfCaption: 'Реальный локальный замер. Результаты зависят от кода, среды и компьютера.', perfAlt: 'Performance Lab: сравнение двух фрагментов JavaScript с реальными результатами и диаграммой',
-    layoutIntro: '03 / ОСВОБОДИ МЕСТО ДЛЯ МЫСЛЕЙ', layoutTitle: 'Твоё рабочее пространство.', layoutText: 'Чистый редактор или исследование бок о бок. Выбирай компоновку, перемещай инструменты, меняй плотность или включай фокус. Код остаётся в центре.', layoutAlt: 'Настройка интерфейса RuntimeHell: пресеты Code, Run и Analyze',
-    moreTitle: 'Компактный снаружи. Серьёзный внутри.',
+    layoutIntro: 'Компоновка', layoutTitle: 'Настрой рабочее пространство', layoutText: 'Переключайся между компоновками для редактирования, запуска и анализа. Перемещай панели, меняй плотность интерфейса или включай режим фокуса.', layoutAlt: 'Настройка интерфейса RuntimeHell с пресетами Code, Run и Analyze',
+    moreTitle: 'Другие инструменты',
     tools: [
       ['{ }', 'Внутри движка', 'Исследуй AST, байткод, IR и трассировки оптимизации — в пределах возможностей выбранной сборки движка.'],
-      ['↳', 'Из Packages — в код', 'Установи зависимость, вставь импорт и пример из README в комментарии. Один Undo отменяет всю вставку.'],
+      ['↳', 'Пакеты проекта', 'Устанавливай зависимости в выбранное рабочее пространство, вставляй импорты с примерами из README и получай определения типов в редакторе.'],
       ['⌘', 'С клавиатуры быстрее', 'Редактор Monaco, палитра команд и опциональный профиль сочетаний в стиле LazyVim.'],
-      ['◐', 'Фокус по твоим правилам', 'Темы, акценты, плотность, уменьшенная анимация и компоновка, которая помнит твои привычки.']
+      ['◐', 'Сохранение сессий', 'Восстанавливай вкладки и компоновку. Завершённые запуски для текущего рабочего пространства доступны в истории консоли.']
     ],
-    downloadEyebrow: 'ГОТОВ К СЛЕДУЮЩЕМУ ЭКСПЕРИМЕНТУ?', downloadTitle: 'От «а что, если» до «теперь понятно».', downloadText: 'Бесплатно, с открытым кодом и готово к экспериментам. Выбирай платформу и помогай улучшать бету.',
-    downloadNames: ['Windows', 'macOS · Apple Silicon', 'macOS · Intel', 'Linux'], downloadDetails: ['x64 · Установщик', 'arm64 · DMG', 'x64 · DMG', 'x64 · AppImage'],
-    allDownloads: 'Все загрузки и заметки о релизе', checksums: 'Контрольные суммы SHA-256',
-    cautionTitle: 'Бета с понятными границами.', caution: 'Установщики без цифровой подписи, сборки macOS без notarization. ОС может показать предупреждение безопасности. Код выполняется с правами твоей учётной записи — это не защищённая песочница. Запускай только доверенный код. Возможности движков зависят от платформы и сборки.',
-    faqTitle: 'Ещё несколько важных деталей.',
+    releaseTitle: 'Что нового в',
+    releaseHighlights: [
+      ['TypeScript в установленной программе', 'Встроенный компилятор запускает TypeScript, а Monaco проверяет импорты по загруженным определениям типов.'],
+      ['Сохранение правок', 'Редактор сохраняет изменения при перезагрузке и выходе. При ошибке записи текст остаётся доступен для повторного сохранения.'],
+      ['JavaScriptCore на Windows x64', 'Установи движок из сборок WebKit для Windows и посмотри байткод своих функций.']
+    ],
+    downloadTitle: 'Скачать RuntimeHell', downloadText: 'Выбери сборку для своей операционной системы и процессора.',
+    downloadNames: ['Windows', 'macOS · Apple Silicon', 'macOS · Intel', 'Linux'],
+    installer: 'Установщик EXE', deb: 'Пакет DEB', releaseNotes: 'Полный список изменений', checksums: 'Контрольные суммы SHA-256',
+    cautionTitle: 'Перед установкой', caution: 'Сборки распространяются без цифровой подписи, а сборки macOS также без нотариального заверения Apple. ОС может показать предупреждение. RuntimeHell запускает код с правами твоей учётной записи. Запускай только доверенный код.',
+    faqTitle: 'С чего начать',
     faq: [
-      ['Это замена моей IDE?', 'Скорее отдельное место, чтобы исследовать фрагмент, посмотреть значение, сравнить среды или разобраться в поведении движка. RuntimeHell дополняет основной редактор.'],
+      ['Как запустить первый пример?', 'Открой RuntimeHell, выбери Chromium в списке сред и запусти пример через Ctrl+Enter в Windows или Linux либо Cmd+Enter в macOS. Раскрой значение рядом с кодом или открой Console, чтобы посмотреть вывод и историю запусков.'],
       ['Values показывает все локальные переменные?', 'Values фиксирует выражения и объявления верхнего уровня при выполнении кода. Это снимки значений, а не полная трассировка отладчика. Размер больших деревьев ограничен, геттеры автоматически не вызываются.'],
       ['Все среды и движки уже внутри?', 'Встроенный Chromium включён. Другие среды используют локальные установки или поддерживаемые загрузки. Для анализа нужна совместимая сборка движка; не каждый пункт каталога поддерживает все функции.'],
       ['Что здесь означает бета?', 'Основные сценарии готовы к тестированию, но возможны ошибки и ограничения отдельных платформ. Сохраняй резервные копии важных файлов и отправляй воспроизводимые баги на GitHub.']
     ],
-    footer: 'Для разработчиков, которым важно понять почему.', issues: 'Сообщить об ошибке', privacy: 'Без аналитики. Без регистрации.', close: 'Закрыть скриншот', enlarge: 'Открыть скриншот целиком', github: 'Репозиторий GitHub'
+    issues: 'Сообщить об ошибке', close: 'Закрыть скриншот', enlarge: 'Открыть скриншот целиком', github: 'Репозиторий GitHub'
   }
 };
