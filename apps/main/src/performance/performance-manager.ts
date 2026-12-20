@@ -498,6 +498,7 @@ export class PerformanceManager {
           } catch (error) {
             profileError = error instanceof Error ? error.message : String(error);
           }
+          if (active.cancelled) break;
           if (profile === null) {
             failedGroups++;
             const message = profileError ?? `profile '${requestedProfile.id}' is unavailable for ${target.runtimeId} ${target.runtimeVersion}`;
@@ -537,12 +538,6 @@ export class PerformanceManager {
   private async runGroup(req: PerformanceStartRequest, active: ActivePerformanceRun, target: ResolvedPerformanceTarget, profile: ResolvedProfile, groupId: string, groupCases: readonly PerformanceCase[], progressBase: number, totalUnits: number): Promise<PerformanceRunResult> {
     const root = workspaceRoot(req.workspaceId);
     await fs.mkdir(join(root, '.rhbuild'), { recursive: true });
-    const dir = await fs.mkdtemp(join(root, '.rhbuild', 'performance-run-'));
-    const harnessPath = join(dir, 'group.js');
-    const seed = (this.deps.randomSeed?.() ?? Math.floor(Math.random() * 0x7fffffff)) >>> 0;
-    const mitataModule = await materializeMitataModule(dir);
-    await fs.writeFile(harnessPath, await buildHarness(req, groupCases, seed, target, profile, groupId, mitataModule, root), 'utf8');
-    this.send({ type: 'progress', requestId: req.requestId, groupId, phase: 'preparing', completed: progressBase + 1, total: totalUnits, message: `prepared ${target.runtimeId} ${target.runtimeVersion} / ${profile.ref.label ?? profile.ref.id}` });
 
     const stderr: string[] = [];
     let stderrChars = 0;
@@ -572,18 +567,27 @@ export class PerformanceManager {
     };
     const output = createBoundedLineAccumulator(acceptLine);
     const runner = launchKind(target) === 'embedded-browser' ? this.browserRunner : launchKind(target) === 'external-browser' ? this.externalBrowserRunner : this.runner;
-    const off = runner.onEvent((event) => {
-      if (active.handle?.runId !== event.runId) return;
-      if (event.type === 'stdout') output.push(event.data);
-      else if (event.type === 'console') output.push(`${event.text}\n`);
-      else if (event.type === 'stderr' && stderrChars < MAX_PERFORMANCE_STDERR_CHARS) {
-        const remaining = MAX_PERFORMANCE_STDERR_CHARS - stderrChars;
-        const captured = event.data.slice(0, remaining);
-        stderr.push(captured);
-        stderrChars += captured.length;
-      }
-    });
+    const dir = await fs.mkdtemp(join(root, '.rhbuild', 'performance-run-'));
+    let off: (() => void) | undefined;
     try {
+      const harnessPath = join(dir, 'group.js');
+      const seed = (this.deps.randomSeed?.() ?? Math.floor(Math.random() * 0x7fffffff)) >>> 0;
+      const mitataModule = await materializeMitataModule(dir);
+      if (active.cancelled) throw new Error('benchmark group cancelled');
+      const harness = await buildHarness(req, groupCases, seed, target, profile, groupId, mitataModule, root);
+      await fs.writeFile(harnessPath, harness, 'utf8');
+      this.send({ type: 'progress', requestId: req.requestId, groupId, phase: 'preparing', completed: progressBase + 1, total: totalUnits, message: `prepared ${target.runtimeId} ${target.runtimeVersion} / ${profile.ref.label ?? profile.ref.id}` });
+      if (active.cancelled) throw new Error('benchmark group cancelled');
+      off = runner.onEvent((event) => {
+        if (active.handle?.runId !== event.runId) return;
+        if (event.type === 'stdout') output.push(event.data);
+        else if (event.type === 'console') output.push(`${event.text}\n`);
+        else if (event.type === 'stderr' && stderrChars < MAX_PERFORMANCE_STDERR_CHARS) {
+          const captured = event.data.slice(0, MAX_PERFORMANCE_STDERR_CHARS - stderrChars);
+          stderr.push(captured);
+          stderrChars += captured.length;
+        }
+      });
       const handle = runner.run({
         exePath: target.executable,
         args: performanceLaunchArgs(target, harnessPath, profile.flags, req.measurement.gcMode),
@@ -592,7 +596,6 @@ export class PerformanceManager {
         extraEnv: profile.extraEnv
       });
       active.handle = handle;
-      if (active.cancelled) await handle.cancel();
       const processResult = await handle.result;
       output.flush();
       if (active.cancelled || processResult.status === 'cancelled') throw new Error('benchmark group cancelled');
@@ -608,7 +611,8 @@ export class PerformanceManager {
         comparisons: baseline === undefined ? [] : parsed.results.slice(1).map((candidate) => comparePairedSamples(baseline.samples, candidate.samples, baseline.caseId, candidate.caseId, parsed.scheduleSeed))
       };
     } finally {
-      off(); active.handle = null;
+      off?.();
+      active.handle = null;
       await fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => undefined);
     }
   }

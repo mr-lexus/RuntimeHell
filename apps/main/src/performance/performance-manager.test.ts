@@ -8,6 +8,7 @@ import { RuntimeRegistry } from '../runtimes/runtime-adapter.js';
 import { detectSystemBrowser, detectSystemRuntime, type BrowserId } from '../runtimes/runtime-detection.js';
 import { workspaceRoot } from '../workspace/files.js';
 import { executableName } from '../platform.js';
+import { ProcessRunner } from '../execution/process-runner.js';
 
 function samples(caseId: string, values: number[]): PerformanceRawSample[] {
   return values.map((durationNs, round) => ({ caseId, round, durationNs, iterations: 1, orderIndex: round % 2 }));
@@ -133,6 +134,46 @@ describe('Performance optimizer catalog', () => {
 });
 
 describe('PerformanceManager real Node child', () => {
+  it.each(['cancel', 'compile error'])('does not launch a child or leak a staging directory on %s', async (failure) => {
+    const requestId = randomUUID();
+    const workspaceId = `perf-test-${requestId}`;
+    const root = workspaceRoot(workspaceId);
+    const runner = new ProcessRunner();
+    const launch = vi.spyOn(runner, 'run').mockImplementation(() => { throw new Error('unexpected launch'); });
+    const events: PerformanceEvent[] = [];
+    let finish!: () => void;
+    const done = new Promise<void>((resolve) => { finish = resolve; });
+    const manager = new PerformanceManager({
+      createRunner: () => runner,
+      targetResolver: {
+        catalog: async () => ({ targets: [] }),
+        resolve: async (ref) => ({ ref, executable: process.execPath, runtimeId: 'node', runtimeVersion: process.versions.node, engineId: 'v8' }),
+        resolveProfile: async (_target, ref) => ({ ref, flags: [], extraEnv: {} })
+      },
+      emit: (event) => {
+        events.push(event);
+        if (failure === 'cancel' && event.type === 'progress' && event.phase === 'preparing') void manager.cancel(requestId);
+        if (event.type === 'done') finish();
+      }
+    });
+    try {
+      await manager.start({
+        requestId, workspaceId, name: 'preparation', setup: failure === 'compile error' ? 'const =' : '',
+        cases: [{ id: 'a', label: 'A', body: 'return 1;', mode: 'sync', sourceSnapshot: 'return 1;' }],
+        targets: [{ target: { source: 'runtime', id: 'node' }, profiles: [{ id: 'natural' }] }],
+        measurement: { samples: 3, warmupRounds: 1, iterationsPerSample: 7, timeoutMs: 30_000, gcMode: 'runtime' },
+        isolation: { mode: 'target-profile' }
+      });
+      await done;
+      expect(events.at(-1)).toMatchObject({ type: 'done', status: failure === 'cancel' ? 'cancelled' : 'failed' });
+      if (failure === 'compile error') expect(events).toContainEqual(expect.objectContaining({ type: 'cell-error', message: expect.stringContaining('could not be prepared') }));
+      expect(launch).not.toHaveBeenCalled();
+      expect(await fs.readdir(join(root, '.rhbuild'))).toEqual([]);
+    } finally {
+      await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
+  });
+
   it('runs an N-case group through the isolated Mitata harness and returns raw paired samples', async () => {
     const events: PerformanceEvent[] = [];
     let finish!: (event: PerformanceEvent) => void;
