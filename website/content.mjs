@@ -1,5 +1,5 @@
 // Keep download links on the published release while a new version is being built.
-export const publishedVersion = '0.1.0-beta.3';
+export const publishedVersion = '0.1.0-beta.4';
 
 export const content = {
   en: {
@@ -25,9 +25,9 @@ export const content = {
     ],
     releaseTitle: 'What’s new in',
     releaseHighlights: [
-      ['Auto-run stays with your code', 'An edit in one tab no longer runs code from another. Running manually cancels the queued auto-run.'],
-      ['Your files stay intact', 'The analysis example opens under a free filename. History asks before replacing your code with a saved snapshot.'],
-      ['Stop before a benchmark starts', 'Stop a comparison during setup to prevent it from launching. Performance Lab also cleans up temporary files after compilation errors.']
+      ['Follow the run in order', 'Console messages follow execution order and show which runtime produced them. Click a line number to jump to the source.'],
+      ['Reopen a closed file', 'Press F1 to search saved files. Restore the last closed tab with Ctrl+Shift+T on Windows and Linux or Cmd+Shift+T on macOS.'],
+      ['Know what you measured', 'Performance Lab tracks the code you selected, keeps results when you rename a sample and tells you when there’s no clear winner.']
     ],
     downloadTitle: 'Download RuntimeHell', downloadText: 'Choose a build for your operating system and processor.',
     downloadNames: ['Windows', 'macOS · Apple Silicon', 'macOS · Intel', 'Linux'],
@@ -65,9 +65,9 @@ export const content = {
     ],
     releaseTitle: 'Что нового в',
     releaseHighlights: [
-      ['Автозапуск учитывает вкладку', 'Правки в одной вкладке больше не запускают код из другой. Ручной запуск отменяет запланированный повтор.'],
-      ['Защита файлов от перезаписи', 'Пример анализа открывается под свободным именем. Перед заменой кода из истории редактор запрашивает подтверждение.'],
-      ['Остановка до начала замеров', 'Отмени сравнение во время подготовки, и Performance Lab не запустит тест. После ошибки компиляции временные файлы удаляются.']
+      ['Сообщения в порядке выполнения', 'Консоль показывает, в какой среде выполнялся код. Нажми номер строки рядом с сообщением, чтобы перейти к ней в редакторе.'],
+      ['Возврат закрытой вкладки', 'Нажми F1 для поиска сохранённых файлов. Чтобы вернуть последнюю закрытую вкладку, нажми Ctrl+Shift+T в Windows и Linux или Cmd+Shift+T в macOS.'],
+      ['Понятные результаты замеров', 'Performance Lab следит за выделенным кодом, сохраняет результаты при переименовании примера и показывает, когда у сравнения нет явного победителя.']
     ],
     downloadTitle: 'Скачать RuntimeHell', downloadText: 'Выбери сборку для своей операционной системы и процессора.',
     downloadNames: ['Windows', 'macOS · Apple Silicon', 'macOS · Intel', 'Linux'],
