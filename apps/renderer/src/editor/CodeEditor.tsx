@@ -18,6 +18,7 @@ export interface AnalyzeActionState {
 /** Shared vertical scroll control used by the line-aligned inspector. */
 export interface EditorScrollController {
   scrollBy: (deltaY: number) => void;
+  revealLine?: (line: number) => void;
 }
 
 export interface EditorTabModel {
@@ -225,7 +226,16 @@ export function CodeEditor(props: CodeEditorProps): React.JSX.Element {
     const scrollBy = (deltaY: number): void => {
       editor.setScrollTop(Math.max(0, editor.getScrollTop() + deltaY));
     };
-    if (scrollController) scrollController.scrollBy = scrollBy;
+    const revealLine = (lineNumber: number): void => {
+      const position = { lineNumber, column: 1 };
+      editor.setPosition(position);
+      editor.revealPositionInCenterIfOutsideViewport(position);
+      editor.focus();
+    };
+    if (scrollController) {
+      scrollController.scrollBy = scrollBy;
+      scrollController.revealLine = revealLine;
+    }
 
     // E2E/test hook.
     (window as unknown as Record<string, unknown>)['__rh_editor'] = {
@@ -354,6 +364,7 @@ export function CodeEditor(props: CodeEditorProps): React.JSX.Element {
       tab.viewState = editor.saveViewState();
       if (importController?.insert === insertPackage) importController.insert = () => ({ ok: false, message: 'Open a source file first.' });
       if (scrollController?.scrollBy === scrollBy) scrollController.scrollBy = () => undefined;
+      if (scrollController?.revealLine === revealLine) delete scrollController.revealLine;
       currentLineNumberDecorationsRef.current = editor.deltaDecorations(currentLineNumberDecorationsRef.current, []);
       editor.dispose();
       editorRef.current = null;

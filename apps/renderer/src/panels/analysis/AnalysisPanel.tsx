@@ -6,7 +6,8 @@ import { scanFunctions, type ScannedFunction } from '../../editor/scan-functions
 import { ANALYSIS_ALL_TYPES, CAPABILITY_FOR_TYPE, useAnalysis, type AnalysisEngineId, type TypeState } from '../../state/analysis';
 import { hasAnalysisNormalizer, ResultViewer, ResultViewerTabs, type DrawerTab } from './ResultViewer';
 import { ANALYSIS_ACTION_ICON, ANALYSIS_HELP, ANALYSIS_ICON } from './analysis-help';
-import { BlockLoader } from '../../ui/primitives';
+import { BlockLoader, Button } from '../../ui/primitives';
+import { catalogName } from '../runtimes/runtime-catalog';
 
 const TYPE_LABEL: Record<AnalysisType, string> = {
   ast: 'AST',
@@ -67,12 +68,13 @@ function describeFunction(f: ScannedFunction): string {
  * capability-aware actions. The selected engine gates the buttons; the
  * backend probe re-verifies before spawning.
  */
-export function AnalysisPanel({ code, selection, lang, onLoadDemo, onManageEngines, active = true }: { code: string; selection: SelectionInfo | null; lang: 'js' | 'ts'; onLoadDemo: () => void; onManageEngines?: () => void; active?: boolean }): React.JSX.Element {
+export function AnalysisPanel({ code, selection, lang, onLoadDemo, onManageEngines, active = true }: { code: string; selection: SelectionInfo | null; lang: 'js' | 'ts'; onLoadDemo: () => void; onManageEngines?: (id: AnalysisEngineId) => void; active?: boolean }): React.JSX.Element {
   const state = useAnalysis();
   const [showWrapper, setShowWrapper] = useState(false);
   const [selectedFunction, setSelectedFunction] = useState<ScannedFunction | null>(null);
   const functions = useMemo(() => scanFunctions(code), [code]);
   const selected = state.engines.find((e) => e.id === state.engineId);
+  const missing = selected?.binaryPath == null && state.requestId === null;
   const caps = selected?.capabilities ?? null;
 
   useEffect(() => {
@@ -141,21 +143,23 @@ export function AnalysisPanel({ code, selection, lang, onLoadDemo, onManageEngin
           engine:{' '}
           <select
             value={state.engineId}
+            disabled={state.requestId !== null || !state.engines.length}
             onChange={(e) => state.setEngine(e.target.value as AnalysisEngineId)}
             className="rh-panel-input rh-analysis-engine-select"
           >
             {state.engines.map((e) => (
               <option key={e.id} value={e.id}>
-                {e.id}@{e.version ?? 'not installed'}
-                {e.binaryPath !== null ? '' : ' (missing)'}
+                {catalogName(e.id)}{e.binaryPath === null ? ' · Not installed' : e.version ? ` · ${e.version}` : ''}
               </option>
             ))}
           </select>
         </label>
+        {missing && selected && onManageEngines &&
+          <Button variant="primary" onClick={() => onManageEngines(selected.id)}>Find {catalogName(selected.id)}</Button>}
         <button className="rh-analysis-action" onClick={onLoadDemo} disabled={state.requestId !== null} title="Open a V8 workload with warmup, optimization, deoptimization and allocations">
           <span className="rh-analysis-icon" aria-hidden="true">{ANALYSIS_ACTION_ICON.demo}</span> load analysis demo
         </button>
-        <button
+        {!missing && <button
           className="rh-analysis-action"
           onClick={() => {
             const firstSupported = ANALYSIS_ALL_TYPES.find((type) => caps?.[CAPABILITY_FOR_TYPE[type]] === true);
@@ -167,8 +171,8 @@ export function AnalysisPanel({ code, selection, lang, onLoadDemo, onManageEngin
           title="Run AST, bytecode, optimized code, IR graph, deopts and GC"
         >
           <span className="rh-analysis-icon" aria-hidden="true">{ANALYSIS_ACTION_ICON.play}</span> run all
-        </button>
-        <label>
+        </button>}
+        {!missing && <label>
           function:{' '}
           <select
             value={selectedFunction !== null ? functionKey(selectedFunction) : ''}
@@ -186,10 +190,10 @@ export function AnalysisPanel({ code, selection, lang, onLoadDemo, onManageEngin
               </option>
             ))}
           </select>
-        </label>
+        </label>}
       </div>
 
-      <div className="rh-analysis-actions">
+      {!missing && <div className="rh-analysis-actions">
         {ANALYSIS_ALL_TYPES.map((type) => {
           const t = state.types[type];
           const capKey = CAPABILITY_FOR_TYPE[type];
@@ -229,7 +233,7 @@ export function AnalysisPanel({ code, selection, lang, onLoadDemo, onManageEngin
             show generated wrapper
           </label>
         )}
-      </div>
+      </div>}
 
       {state.lastError !== null && <div className="rh-analysis-notice is-error">{state.lastError}</div>}
       {state.cancelledNotice && <div className="rh-analysis-notice is-warning">analysis cancelled</div>}
@@ -239,9 +243,11 @@ export function AnalysisPanel({ code, selection, lang, onLoadDemo, onManageEngin
       )}
 
       <div className="rh-analysis-results">
-        {selectedAnalysisType === null && (
+        {missing && selected && <p className="rh-engine-hint">Install {catalogName(selected.id)} in Runtimes to analyze this file.</p>}
+        {!missing && selectedAnalysisType === null && (
           <div className="rh-analysis-empty-tab">
-            {selected?.binaryPath == null ? <><strong>Choose an engine to get started</strong><p>Engine analysis needs a compatible binary. Install one or import your own in Runtimes.</p>{onManageEngines && <button className="rh-analysis-action" onClick={onManageEngines}>Manage engines</button>}</> : <><strong>Explore what your engine does</strong><p>Choose an analysis above. Use the function selector to focus on one part of your code, or load a demo.</p></>}
+            <strong>Explore what your engine does</strong>
+            <p>Choose an analysis above. Use the function selector to focus on one part of your code, or load a demo.</p>
           </div>
         )}
         {selectedAnalysisType !== null && [selectedAnalysisType].map((type) => {

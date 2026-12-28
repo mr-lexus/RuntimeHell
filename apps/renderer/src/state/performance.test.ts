@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PerformanceCatalogResponse, PerformanceRunResult, PerformanceStartResponse } from '@rh/protocol';
-import { usePerformance } from './performance';
+import { measurementChanged, usePerformance } from './performance';
 import { useUi } from './ui';
 
 vi.hoisted(() => vi.stubGlobal('localStorage', { getItem: () => null }));
@@ -23,7 +23,7 @@ describe('performance progress state', () => {
       requestId,
       running: true,
       cancelling: false, outcome: null, startedAt: 100, finishedAt: null,
-      results: [], loadingCatalog: false, catalog: null, catalogUpdatedAt: 0,
+      results: [], measured: null, errorLabels: {}, loadingCatalog: false, catalog: null, catalogUpdatedAt: 0,
       cases: [{ id: 'case-a', label: 'A', body: 'return 42;', mode: 'sync' }],
       runTargets: [{ target, profiles: [{ id: 'natural' }] }], selectedProfiles: {},
       progress: 'starting',
@@ -58,6 +58,69 @@ describe('performance progress state', () => {
     usePerformance.setState({ running: false, requestId: null });
     await usePerformance.getState().run();
     expect(performanceStart).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: 'project' }));
+  });
+
+  it('keeps the original request and results across Apply, rename, and subsequent edits', async () => {
+    const performanceStart = vi.fn().mockResolvedValue({ totalGroups: 1 });
+    vi.stubGlobal('window', { api: { performanceStart } });
+    usePerformance.setState({ running: false, requestId: null });
+    const state = usePerformance.getState();
+    await state.run();
+    const measured = usePerformance.getState().measured!;
+    const result: PerformanceRunResult = {
+      requestId: measured.requestId, groupId: 'node:natural', target, profile: { id: 'natural' },
+      environment: { platform: 'test', arch: 'x64', cpu: 'test', logicalCores: 1, runtimeId: 'node', runtimeVersion: '24', executable: 'node', flags: [], gcMode: 'runtime' },
+      results: [], comparisons: [], scheduleSeed: 1, rounds: 5
+    };
+    state.handleEvent({ type: 'result', requestId: measured.requestId, result });
+    state.handleEvent({ type: 'done', status: 'completed', requestId: measured.requestId, completedGroups: 1, totalGroups: 1 });
+    state.setRunTargets([{ target: { ...target }, profiles: [{ id: 'natural', label: 'Default' }] }]);
+    state.renameCase('case-a', 'New display name');
+    expect(measurementChanged(usePerformance.getState())).toBe(false);
+    state.setMeasurement({ samples: state.measurement.samples + 1 });
+    expect(measurementChanged(usePerformance.getState())).toBe(true);
+    state.setMeasurement(state.measurement);
+    expect(measurementChanged(usePerformance.getState())).toBe(false);
+    state.updateCaseBody('case-a', 'return 99;');
+    expect(measurementChanged(usePerformance.getState())).toBe(true);
+    state.removeCase('case-a');
+    state.setRunTargets([{ target: { ...target, version: '24' }, profiles: [{ id: 'natural' }] }]);
+    expect(usePerformance.getState()).toMatchObject({ cases: [], outcome: 'completed', results: [result] });
+    expect(usePerformance.getState().measured).toEqual(performanceStart.mock.calls[0]![0]);
+    expect(measured).toMatchObject({ measurement: state.measurement, cases: [{ body: 'return 42;', label: 'A' }], targets: state.runTargets });
+    state.clearResults();
+    expect(usePerformance.getState()).toMatchObject({ results: [], measured: null });
+  });
+
+  it('blocks a missing source until the user chooses the saved snapshot or a new selection', async () => {
+    const performanceStart = vi.fn().mockResolvedValue({ totalGroups: 1 });
+    const unsubscribe = vi.fn();
+    vi.stubGlobal('window', { api: { performanceStart, onPerformanceEvent: () => unsubscribe } });
+    const file = { id: 'tab', relPath: 'entry.ts', language: 'ts', content: 'return 42;', dirty: false };
+    const sample = {
+      id: 'case-a', label: 'A', body: file.content, mode: 'sync' as const, sourceMode: 'selection' as const, sourceSnapshot: file.content,
+      sourceRef: { fileId: file.id, relPath: file.relPath, startLine: 1, startCol: 1, endLine: 1, endCol: 11 }
+    };
+    useUi.setState({ files: [file], activeFileId: file.id });
+    usePerformance.setState({ running: false, requestId: null, cases: [sample] });
+    const state = usePerformance.getState();
+    const off = state.bindEvents();
+    try {
+      useUi.setState({ files: [{ ...file, content: '\n' + file.content }] });
+      expect(usePerformance.getState().cases[0]?.sourceRef?.startLine).toBe(2);
+      useUi.setState({ files: [{ ...file, content: '' }] });
+      await state.run();
+      expect(performanceStart).not.toHaveBeenCalled();
+      state.replaceSource(sample.id, sample);
+      expect(usePerformance.getState().cases[0]).toEqual(sample);
+      useUi.setState({ files: [], activeFileId: null });
+      expect(usePerformance.getState().cases[0]?.body).toBe('');
+      state.replaceSource(sample.id, 'snapshot');
+      await state.run();
+      expect(performanceStart).toHaveBeenCalledOnce();
+      expect(usePerformance.getState().measured?.cases[0]).toMatchObject({ body: 'return 42;', sourceRef: undefined });
+    } finally { off?.(); }
+    expect(unsubscribe).toHaveBeenCalledOnce();
   });
 
   it('ignores events from an older experiment and finalizes non-cancelled progress', () => {

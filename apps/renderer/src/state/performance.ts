@@ -5,12 +5,14 @@ import type {
   PerformanceEvent,
   PerformanceMeasurement,
   PerformanceRunResult,
+  PerformanceStartRequest,
   PerformanceTargetRef,
   PerformanceTargetOption,
   PerformanceTargetSelection
 } from '@rh/protocol';
 import { MAX_PERFORMANCE_TARGETS, PerformanceTargetSelectionSchema, performanceTargetMatches } from '@rh/protocol';
-import { getActiveFile } from './ui';
+import { getActiveFile, useUi } from './ui';
+import { updatePerformanceSource } from './performance-sources';
 
 type PerformanceProgressPhase = 'resolving' | 'preparing' | 'warmup' | 'measurement';
 
@@ -23,6 +25,9 @@ interface PerformanceConfig {
 }
 
 interface PerformanceState extends PerformanceConfig {
+  /** Immutable input for the displayed results, independent of the next run. */
+  measured: PerformanceStartRequest | null;
+  errorLabels: Record<string, string>;
   catalog: PerformanceCatalogResponse | null;
   loadingCatalog: boolean;
   catalogUpdatedAt: number;
@@ -43,6 +48,7 @@ interface PerformanceState extends PerformanceConfig {
   refreshCatalog: (force?: boolean) => Promise<void>;
   bindEvents: () => (() => void) | undefined;
   addCase: (item: PerformanceCase) => void;
+  replaceSource: (id: string, source: PerformanceCase | 'snapshot') => void;
   duplicateCase: (id: string) => void;
   removeCase: (id: string) => void;
   renameCase: (id: string, label: string) => void;
@@ -115,6 +121,23 @@ export function performanceTargetKey(target: PerformanceTargetOption | Performan
   return `${ref.source}:${ref.id}:${ref.version ?? 'auto'}:${ref.provenance ?? 'auto'}`;
 }
 
+function sameTargets(left: PerformanceTargetSelection[], right: PerformanceTargetSelection[]): boolean {
+  return left.length === right.length && left.every(({ target, profiles }, index) => {
+    const other = right[index];
+    return other && performanceTargetKey(target) === performanceTargetKey(other.target)
+      && profiles.length === other.profiles.length && profiles.every((profile, i) => profile.id === other.profiles[i]?.id);
+  });
+}
+
+export function measurementChanged({ measured, cases, runTargets, measurement }: Pick<PerformanceState, 'measured' | 'cases' | 'runTargets' | 'measurement'>): boolean {
+  if (!measured) return false;
+  return cases.length !== measured.cases.length || cases.some(({ id, body, mode }, index) => {
+    const sample = measured.cases[index];
+    return !sample || id !== sample.id || body !== sample.body || mode !== sample.mode;
+  }) || !sameTargets(runTargets, measured.targets)
+    || (Object.keys(measurement) as (keyof PerformanceMeasurement)[]).some((key) => measurement[key] !== measured.measurement[key]);
+}
+
 function requestId(): string {
   return typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : `perf-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
@@ -127,12 +150,20 @@ function naturalProfile(target: PerformanceTargetOption): string | undefined {
 const initialExperiment: PerformanceConfig = { cases: [], runTargets: loadRunTargets(), selectedProfiles: {}, measurement: DEFAULT_MEASUREMENT, results: [] };
 const emptyRun = {
   results: [] as PerformanceRunResult[], errors: {} as Record<string, string>,
+  measured: null, errorLabels: {} as Record<string, string>,
   outcome: null, cancelling: false, startedAt: null, finishedAt: null,
   progress: 'ready', progressCompleted: 0, progressTotal: 0,
   progressPhase: null, activeGroupId: null, completedGroups: 0, totalGroups: 0
 };
+function afterEdit(state: PerformanceState) {
+  if (state.results.length > 0 || state.running) return {};
+  return { ...emptyRun, errors: state.errors.catalog ? { catalog: state.errors.catalog } : {} };
+}
+
 export const usePerformance = create<PerformanceState>((set, get) => ({
   ...initialExperiment,
+  measured: null,
+  errorLabels: {},
   catalog: null,
   loadingCatalog: false,
   catalogUpdatedAt: 0,
@@ -210,23 +241,48 @@ export const usePerformance = create<PerformanceState>((set, get) => ({
     }
   },
 
-  bindEvents: () => window.api?.onPerformanceEvent((event) => get().handleEvent(event)),
+  bindEvents: () => {
+    const offEvents = window.api?.onPerformanceEvent((event) => get().handleEvent(event));
+    const offFiles = useUi.subscribe((next, previous) => {
+      if (next.files === previous.files || !get().cases.length) return;
+      for (const before of previous.files) {
+        const after = next.files.find((file) => file.id === before.id);
+        if (after === before) continue;
+        const state = get();
+        const cases = state.cases.map((item) => updatePerformanceSource(item, before, after));
+        if (cases.some((item, index) => item !== state.cases[index])) set({ cases, ...afterEdit(state) });
+      }
+    });
+    return () => { offEvents?.(); offFiles(); };
+  },
 
   addCase: (item) => {
     if (get().running) return;
-    set((state) => ({ cases: [...state.cases, { ...item, target: undefined, profileIds: undefined }], ...emptyRun }));
+    set((state) => ({ cases: [...state.cases, { ...item, target: undefined, profileIds: undefined }], ...afterEdit(state) }));
+  },
+  replaceSource: (id, source) => {
+    if (get().running) return;
+    set((state) => ({
+      cases: state.cases.map((item) => {
+        if (item.id !== id) return item;
+        if (source !== 'snapshot') return { ...source, id, label: item.label };
+        if (!item.sourceSnapshot) return item;
+        return { ...item, sourceRef: undefined, sourceMode: undefined, body: item.sourceSnapshot };
+      }),
+      ...afterEdit(state)
+    }));
   },
   duplicateCase: (id) => {
     if (get().running) return;
     const source = get().cases.find((item) => item.id === id);
     if (!source) return;
     const copy = { ...source, id: requestId(), label: `${source.label} copy`.slice(0, 80) };
-    set((state) => ({ cases: [...state.cases, copy], ...emptyRun }));
+    set((state) => ({ cases: [...state.cases, copy], ...afterEdit(state) }));
   },
-  removeCase: (id) => { if (!get().running) set((state) => ({ cases: state.cases.filter((item) => item.id !== id), ...emptyRun })); },
-  renameCase: (id, label) => { if (!get().running && label.trim()) set((state) => ({ cases: state.cases.map((item) => item.id === id ? { ...item, label: label.slice(0, 80) } : item), ...emptyRun })); },
-  updateCaseBody: (id, body) => { if (!get().running) set((state) => ({ cases: state.cases.map((item) => item.id === id ? { ...item, body } : item), ...emptyRun })); },
-  setCaseMode: (id, mode) => { if (!get().running) set((state) => ({ cases: state.cases.map((item) => item.id === id ? { ...item, mode } : item), ...emptyRun })); },
+  removeCase: (id) => { if (!get().running) set((state) => ({ cases: state.cases.filter((item) => item.id !== id), ...afterEdit(state) })); },
+  renameCase: (id, label) => { if (!get().running && label.trim()) set((state) => ({ cases: state.cases.map((item) => item.id === id ? { ...item, label: label.slice(0, 80) } : item) })); },
+  updateCaseBody: (id, body) => { if (!get().running) set((state) => ({ cases: state.cases.map((item) => item.id === id ? { ...item, body } : item), ...afterEdit(state) })); },
+  setCaseMode: (id, mode) => { if (!get().running) set((state) => ({ cases: state.cases.map((item) => item.id === id ? { ...item, mode } : item), ...afterEdit(state) })); },
   setCaseTarget: (id, target) => {
     if (get().running) return;
     set((state) => ({
@@ -236,7 +292,7 @@ export const usePerformance = create<PerformanceState>((set, get) => ({
         const natural = naturalProfile(target);
         return { ...item, target: target.ref, profileIds: natural ? [natural] : undefined };
       }),
-      ...emptyRun
+      ...afterEdit(state)
     }));
   },
   toggleCaseProfile: (id, profileId) => {
@@ -248,13 +304,14 @@ export const usePerformance = create<PerformanceState>((set, get) => ({
     if (!target || !profile) return;
     const current = item.profileIds ?? [naturalProfile(target) ?? profileId];
     const next = current.includes(profileId) ? current.filter((idValue) => idValue !== profileId) : [...current, profileId];
-    set((state) => ({ cases: state.cases.map((candidate) => candidate.id === id ? { ...candidate, profileIds: next.length ? next : [profileId] } : candidate), ...emptyRun }));
+    set((state) => ({ cases: state.cases.map((candidate) => candidate.id === id ? { ...candidate, profileIds: next.length ? next : [profileId] } : candidate), ...afterEdit(state) }));
   },
   setRunTargets: (runTargets) => {
     if (get().running) return;
     const normalized = runTargets.filter((selection) => selection.profiles.length > 0).slice(0, MAX_PERFORMANCE_TARGETS).map((selection) => ({ target: selection.target, profiles: selection.profiles.slice(0, 8) }));
+    if (sameTargets(normalized, get().runTargets)) return;
     persistRunTargets(normalized);
-    set({ runTargets: normalized, ...emptyRun });
+    set({ runTargets: normalized, ...afterEdit(get()) });
   },
   toggleTarget: (target) => {
     if (get().running || !target.available) return;
@@ -277,7 +334,7 @@ export const usePerformance = create<PerformanceState>((set, get) => ({
     if (next.length) runTargets.push({ target: target.ref, profiles: next.map((id) => ({ id, label: target.profiles.find((item) => item.id === id)?.label ?? id })) });
     get().setRunTargets(runTargets);
   },
-  setMeasurement: (patch) => { if (!get().running) set((state) => ({ measurement: { ...state.measurement, ...patch }, ...emptyRun })); },
+  setMeasurement: (patch) => { if (!get().running) set((state) => ({ measurement: { ...state.measurement, ...patch }, ...afterEdit(state) })); },
   applyPreset: (preset) => {
     if (get().running) return;
     const gcMode = get().measurement.gcMode;
@@ -287,7 +344,7 @@ export const usePerformance = create<PerformanceState>((set, get) => ({
       cold: { samples: 15, warmupRounds: 0, iterationsPerSample: 1, timeoutMs: 120_000, gcMode },
       steady: { samples: 30, warmupRounds: 50, iterationsPerSample: 2_000, timeoutMs: 240_000, gcMode }
     };
-    set({ measurement: measurement[preset], ...emptyRun });
+    set({ measurement: measurement[preset], ...afterEdit(get()) });
   },
   clearExperiment: () => {
     if (get().running) return;
@@ -311,12 +368,13 @@ export const usePerformance = create<PerformanceState>((set, get) => ({
     if (targets.length === 0) { rejectRun('Select one available runtime and profile for your cases.'); return; }
     const id = requestId();
     const totalGroups = targets.reduce((sum, target) => sum + target.profiles.length, 0);
-    set({ ...emptyRun, running: true, requestId: id, startedAt: Date.now(), cases, progress: 'Checking runtime capabilities…', progressPhase: 'resolving', totalGroups });
+    const measured: PerformanceStartRequest = {
+      requestId: id, workspaceId: getActiveFile()?.workspaceId ?? 'default', name: 'Performance experiment', setup: '', cases, targets,
+      measurement: state.measurement, isolation: { mode: 'target-profile' }
+    };
+    set({ ...emptyRun, running: true, requestId: id, startedAt: Date.now(), measured, progress: 'Checking runtime capabilities…', progressPhase: 'resolving', totalGroups });
     try {
-      const response = await window.api.performanceStart({
-        requestId: id, workspaceId: getActiveFile()?.workspaceId ?? 'default', name: 'Performance experiment', setup: '', cases, targets,
-        measurement: state.measurement, isolation: { mode: 'target-profile' }
-      });
+      const response = await window.api.performanceStart(measured);
       if (get().requestId === id) set({ totalGroups: response.totalGroups });
     } catch (error) {
       if (get().requestId !== id) return;
@@ -347,7 +405,10 @@ export const usePerformance = create<PerformanceState>((set, get) => ({
       const results = [...state.results.filter((item) => item.groupId !== event.result.groupId), event.result];
       return { results, completedGroups: results.length };
     });
-    else if (event.type === 'cell-error') set((state) => ({ errors: { ...state.errors, [event.groupId]: event.message } }));
+    else if (event.type === 'cell-error') set((state) => ({
+      errors: { ...state.errors, [event.groupId]: event.message },
+      errorLabels: { ...state.errorLabels, [event.groupId]: `${event.target.id} · ${event.profile.label ?? event.profile.id}` }
+    }));
     else {
       const finished = event.status === 'completed' || event.status === 'partial';
       set((state) => ({ running: false, cancelling: false, outcome: event.status, finishedAt: Date.now(), requestId: null, progress: event.status, progressCompleted: finished ? Math.max(state.progressCompleted, state.progressTotal) : state.progressCompleted, progressPhase: null, activeGroupId: null, completedGroups: event.completedGroups, totalGroups: event.totalGroups }));

@@ -75,6 +75,33 @@ async function launchApp(): Promise<{ app: ElectronApplication; page: Page; prof
 }
 
 describe.skipIf(!existsSync(mainEntry))('monaco e2e (built app)', () => {
+  it('finds saved workspace sources with F1 and reopens the latest saved version with Ctrl+Shift+T', async () => {
+    const { app, page } = await launchApp();
+    try {
+      const save = (content: string) => page.evaluate((value) =>
+        window.api.saveFile({ workspaceId: 'default', relPath: 'lib/saved.ts', content: value }), content);
+      const source = () => page.evaluate(() => (window as unknown as { __rh_editor: { getValue(): string } }).__rh_editor.getValue());
+      await save('const saved = 1;');
+      await page.keyboard.press('F1');
+      const search = page.getByRole('combobox', { name: 'Search commands' });
+      await search.fill('saved.ts');
+      await page.getByRole('option', { name: /lib\/saved\.ts.*Workspace files/ }).waitFor();
+      await search.press('Enter');
+      await expect.poll(source).toBe('const saved = 1;');
+
+      const close = page.getByRole('button', { name: 'Close lib/saved.ts', exact: true });
+      await close.click();
+      await close.waitFor({ state: 'hidden' });
+      await save('const saved = 2;');
+      await page.keyboard.press('ControlOrMeta+Shift+t');
+      await expect.poll(source).toBe('const saved = 2;');
+      await page.keyboard.press('F1');
+      await search.fill('saved.ts');
+      await page.getByRole('option', { name: /lib\/saved\.ts.*Open files/ }).waitFor();
+      await page.getByRole('status').filter({ hasText: /^1 result$/ }).waitFor();
+    } finally { await app.close(); }
+  }, 60000);
+
   it('reports a conflicting rename and leaves the closed target untouched', async () => {
     const { app, page } = await launchApp();
     try {

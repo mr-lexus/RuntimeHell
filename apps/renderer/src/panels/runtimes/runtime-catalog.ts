@@ -71,7 +71,7 @@ export const RUNTIME_CATALOG: RuntimeCatalogEntry[] = [
   },
   {
     id: 'browser',
-    name: 'Chromium (Browser)',
+    name: 'Chromium',
     category: 'runtime',
     engine: 'V8 + Web APIs',
     description: 'Embedded Chromium page: V8 with DOM, timers, fetch, URL, streams, and browser globals — no Node.js APIs.',
@@ -246,3 +246,7 @@ export const RUNTIME_CATALOG: RuntimeCatalogEntry[] = [
     installable: false
   }
 ];
+
+export function catalogName(id: string): string {
+  return RUNTIME_CATALOG.find((entry) => entry.id === id)?.name ?? id;
+}

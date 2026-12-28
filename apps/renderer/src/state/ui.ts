@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { HistoryRecord } from '@rh/protocol';
+import type { HistoryRecord, ReadFileRequest } from '@rh/protocol';
 import { detectSourceLanguage } from '../editor/language-detection';
 import { primaryShortcut } from '../platform-ui';
 
@@ -16,6 +16,7 @@ export type DrawerTab = 'console' | 'inspector' | 'analysis' | 'packages' | 'run
 
 interface UiState {
   files: OpenFile[];
+  closedTabs: ReadFileRequest[];
   activeFileId: string | null;
   drawerTab: DrawerTab;
   drawerRatio: number; // 0..1 height fraction of the bottom drawer
@@ -32,9 +33,16 @@ interface UiState {
 }
 
 const LAYOUT_KEY = 'rh.ui.drawerRatio';
+const MAX_CLOSED_TABS = 30;
 const saveTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const pendingWrites = new Map<string, { file: OpenFile; result: Promise<boolean> }>();
 const pendingRenames = new Map<string, Promise<boolean>>();
+
+function sourceKey(file: Pick<OpenFile, 'workspaceId' | 'relPath'>): string {
+  const path = file.relPath.replace(/[\\/]+/g, '/');
+  const key = `${file.workspaceId ?? 'default'}:${path}`;
+  return globalThis.window?.api?.platform === 'win32' ? key.toLowerCase() : key;
+}
 
 export function needsFileSave(file: OpenFile): boolean {
   return file.dirty || pendingRenames.has(file.id);
@@ -57,6 +65,7 @@ function loadRatio(): number {
  */
 export const useUi = create<UiState>((set, get) => ({
   files: [],
+  closedTabs: [],
   activeFileId: null,
   drawerTab: 'console',
   drawerRatio: loadRatio(),
@@ -66,7 +75,11 @@ export const useUi = create<UiState>((set, get) => ({
       set({ activeFileId: file.id });
       return;
     }
-    set((s) => ({ files: [...s.files, file], activeFileId: file.id }));
+    set((s) => ({
+      files: [...s.files, file],
+      activeFileId: file.id,
+      closedTabs: s.closedTabs.filter((tab) => sourceKey(tab) !== sourceKey(file))
+    }));
     if (file.dirty) scheduleSave(file.id);
   },
   closeFile: async (id) => {
@@ -74,12 +87,15 @@ export const useUi = create<UiState>((set, get) => ({
     if (file && needsFileSave(file) && !await get().saveFile(id)) return;
     set((s) => {
       const closedIndex = s.files.findIndex((f) => f.id === id);
-      if (closedIndex === -1 || s.files[closedIndex]?.dirty) return s;
+      const closed = s.files[closedIndex];
+      if (!closed || closed.dirty) return s;
       const files = s.files.filter((f) => f.id !== id);
       const nextActive = s.activeFileId === id
         ? (files[Math.min(closedIndex, files.length - 1)]?.id ?? null)
         : s.activeFileId;
-      return { files, activeFileId: nextActive };
+      // Remember only the location. Reopening must read the latest saved file.
+      const tab = { workspaceId: closed.workspaceId ?? 'default', relPath: closed.relPath };
+      return { files, activeFileId: nextActive, closedTabs: [tab, ...s.closedTabs].slice(0, MAX_CLOSED_TABS) };
     });
   },
   moveFile: (id, targetId, after) =>
@@ -174,6 +190,44 @@ export function useActiveFile(): OpenFile | null {
 export function getActiveFile(): OpenFile | null {
   const s = useUi.getState();
   return s.files.find((f) => f.id === s.activeFileId) ?? null;
+}
+
+export async function listWorkspaceSources(workspaceId: string): Promise<ReadFileRequest[]> {
+  const { files } = await window.api.listFiles({ workspaceId });
+  const open = new Set(useUi.getState().files.map(sourceKey));
+  return files
+    .filter(({ relPath }) => /\.(?:[cm]?[jt]s|[jt]sx)$/i.test(relPath))
+    .map(({ relPath }) => ({ workspaceId, relPath }))
+    .filter((file) => !open.has(sourceKey(file)));
+}
+
+export async function openSavedFile({ workspaceId, relPath }: ReadFileRequest): Promise<void> {
+  const key = sourceKey({ workspaceId, relPath });
+  const activateOpenTab = (): boolean => {
+    const ui = useUi.getState();
+    const open = ui.files.find((file) => sourceKey(file) === key);
+    if (!open) return false;
+    ui.setActive(open.id);
+    return true;
+  };
+  if (activateOpenTab()) return;
+  const read = await window.api.readFile({ workspaceId, relPath });
+  // Another open or restore may have acquired this path during the read.
+  if (activateOpenTab()) return;
+  if (!read.ok) throw new Error(`Could not open ${relPath}: ${read.error}`);
+  const ui = useUi.getState();
+  const pathId = `${workspaceId}:${relPath}`;
+  ui.openFile({
+    // Renaming a tab keeps its model ID even when its old path is reopened.
+    id: ui.files.some((file) => file.id === pathId) ? crypto.randomUUID() : pathId,
+    workspaceId, relPath, content: read.content, dirty: false,
+    language: detectSourceLanguage(read.content, relPath) === 'ts' ? 'typescript' : 'javascript'
+  });
+}
+
+export async function reopenLastClosedTab(): Promise<void> {
+  const last = useUi.getState().closedTabs[0];
+  if (last) await openSavedFile(last);
 }
 
 export function restoreRunSnapshot(workspaceId: string, snapshot: Pick<HistoryRecord, 'relPath' | 'contentSnapshot' | 'snapshotTruncated'>): void {

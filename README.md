@@ -102,7 +102,7 @@ Download an installer above, or run from source. The primary development target 
 ### Requirements (from source)
 
 - Node.js 24
-- pnpm 12.8.1 (see `packageManager`)
+- pnpm 12.10.0 (see `packageManager`)
 - Git
 
 ```sh

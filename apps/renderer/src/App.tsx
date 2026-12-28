@@ -3,9 +3,9 @@ import { exposeMonacoForTests, setRhTheme } from './editor/monaco-setup';
 import { useMemo } from 'react';
 import { createAtaController, getAtaStatus, onAtaStatus, type AtaStatus } from './editor/ata';
 import { typescriptDefaults } from './editor/monaco-setup';
-import { createSourceTab, needsFileSave, useActiveFile, useUi, type DrawerTab, type OpenFile } from './state/ui';
+import { createSourceTab, needsFileSave, reopenLastClosedTab, useActiveFile, useUi, type DrawerTab, type OpenFile } from './state/ui';
 import type { SelectionInfo } from './editor/selection-service';
-import { resolveRunLanguage, useRun } from './state/run';
+import { resolveRunLanguage, runSourceStatus, useRun } from './state/run';
 import { useRuntimes } from './state/runtimes';
 import { ANALYSIS_ALL_TYPES, CAPABILITY_FOR_TYPE, useAnalysis } from './state/analysis';
 import { useSettings, DEFAULT_RENDERER_SETTINGS, waitForSettingsWrites } from './state/settings';
@@ -57,6 +57,7 @@ export function App(): React.JSX.Element {
   const resetAllSettings = useSettings((s) => s.resetAll);
   const [workspaceView, setWorkspaceView] = useState<'editor' | 'settings'>('editor');
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const canReopenTab = useUi((s) => s.closedTabs.length > 0);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [sessionRestored, setSessionRestored] = useState(false);
   const [systemThemeTick, setSystemThemeTick] = useState(0);
@@ -233,8 +234,9 @@ export function App(): React.JSX.Element {
   // ATA (todo 14): debounced type acquisition for imports + status chip.
   const ataRef = useRef<ReturnType<typeof createAtaController> | null>(null);
   const [ataStatus, setAtaStatus] = useState<AtaStatus>(getAtaStatus());
-  const inlineByLine = useRun((s) => s.runFileId === activeFileId ? s.inlineByLine : EMPTY_OUTPUT);
-  const resultByLine = useRun((s) => s.runFileId === activeFileId ? s.resultByLine : EMPTY_OUTPUT);
+  const currentSource = useRun((s) => runSourceStatus(s, activeFile) === 'current');
+  const inlineByLine = useRun((s) => currentSource ? s.inlineByLine : EMPTY_OUTPUT);
+  const resultByLine = useRun((s) => currentSource ? s.resultByLine : EMPTY_OUTPUT);
   const [showOutputColumn, setShowOutputColumn] = useState<boolean>(DEFAULT_RENDERER_SETTINGS.editor.inlineInspector);
   const [scrollTop, setScrollTop] = useState(0);
   const [lineCount, setLineCount] = useState(1);
@@ -367,6 +369,11 @@ export function App(): React.JSX.Element {
       const key = event.key.toLowerCase();
       if ((event.ctrlKey || event.metaKey) && event.shiftKey && key === 'p') { event.preventDefault(); event.stopPropagation(); setPaletteOpen(true); }
       else if (event.key === 'F1') { event.preventDefault(); event.stopPropagation(); setPaletteOpen(true); }
+      else if ((event.ctrlKey || event.metaKey) && event.shiftKey && (key === 't' || event.code === 'KeyT')) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) void reopenLastClosedTab().catch((error: unknown) => setStatus(String(error)));
+      }
       else if ((event.ctrlKey || event.metaKey) && key === ',') { event.preventDefault(); event.stopPropagation(); setWorkspaceView('settings'); }
       else if ((event.ctrlKey || event.metaKey) && key === 'n' && !(appSettings.editor.vimMode && event.ctrlKey && !event.metaKey)) { event.preventDefault(); event.stopPropagation(); createTab(); }
       else if ((event.ctrlKey || event.metaKey) && key === 'j' && !(appSettings.editor.vimMode && event.ctrlKey && !event.metaKey)) {
@@ -385,11 +392,12 @@ export function App(): React.JSX.Element {
     void useRun.getState().requestStart();
   };
   const commands: readonly PaletteCommand[] = [
-    ...files.map((file) => ({ id: `file-${file.id}`, label: file.relPath, category: 'Open files', run: () => { setWorkspaceView('editor'); setActive(file.id); } })),
+    ...files.map((file) => ({ id: `file-${file.id}`, label: file.workspaceId && file.workspaceId !== WORKSPACE_ID ? `${file.relPath} (${file.workspaceId})` : file.relPath, category: 'Open files', run: () => { setWorkspaceView('editor'); setActive(file.id); } })),
     { id: 'run', label: 'Run current file', category: 'Execution', shortcut: primaryShortcut('Enter'), enabled: Boolean(activeFile) && phase === 'idle', run: runCurrentFile },
     { id: 'cancel', label: 'Cancel active run', category: 'Execution', enabled: phase !== 'idle', run: () => void requestCancel() },
     { id: 'save', label: 'Save current file', category: 'File', shortcut: primaryShortcut('S'), enabled: Boolean(activeFile), run: () => { if (activeFile) onSave(activeFile.content); } },
     { id: 'new-tab', label: 'New untitled tab', category: 'File', shortcut: primaryShortcut('N'), run: createTab },
+    { id: 'reopen-tab', label: 'Reopen last closed tab', category: 'File', shortcut: primaryShortcut('Shift+T'), enabled: canReopenTab, reason: canReopenTab ? undefined : 'No tabs closed in this session', run: reopenLastClosedTab },
     ...DRAWER_TABS.map((tab) => ({ id: `tool-${tab}`, label: `Open ${tab === 'inspector' ? 'values inspector' : tab}`, category: 'Tools', run: () => { setWorkspaceView('editor'); applySettingsPatch({ layout: { drawerTab: tab, drawerOpen: true, focusMode: false } }); } })),
     { id: 'settings', label: 'Open Settings', category: 'View', shortcut: primaryShortcut(','), run: () => setWorkspaceView('settings') },
     { id: 'vim-mode', label: appSettings.editor.vimMode ? 'Disable Vim mode' : 'Enable Vim mode', category: 'Editor', keywords: 'vim neovim modal normal insert', run: () => applySettingsPatch({ editor: { vimMode: !appSettings.editor.vimMode } }) },

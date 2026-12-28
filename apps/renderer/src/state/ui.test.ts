@@ -9,6 +9,95 @@ afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 const file = { id: 'work:main.ts', workspaceId: 'work', relPath: 'main.ts', content: 'initial', language: 'typescript', dirty: false };
 
+it('lists only workspace sources and excludes open Windows paths without reading their content', async () => {
+  const paths = ['src/MAIN.ts', 'index.tsx', 'lib/math.mjs', 'a.cts', 'package.json', '.env', 'image.jpg', 'data.js.map'];
+  const listFiles = vi.fn().mockResolvedValue({ files: paths.map((relPath) => ({ relPath })) });
+  const readFile = vi.fn();
+  vi.stubGlobal('window', { api: { listFiles, readFile, platform: 'win32' } });
+  const { listWorkspaceSources, useUi } = await import('./ui');
+  useUi.getState().openFile({ ...file, relPath: 'src\\main.ts' });
+  useUi.getState().openFile({ ...file, id: 'other:index.tsx', workspaceId: 'other', relPath: 'index.tsx' });
+  expect(await listWorkspaceSources('work')).toEqual([
+    { workspaceId: 'work', relPath: 'index.tsx' },
+    { workspaceId: 'work', relPath: 'lib/math.mjs' },
+    { workspaceId: 'work', relPath: 'a.cts' }
+  ]);
+  expect(listFiles).toHaveBeenCalledExactlyOnceWith({ workspaceId: 'work' });
+  expect(readFile).not.toHaveBeenCalled();
+});
+
+it('reopens the latest saved contents in closure order without queuing autosaves', async () => {
+  const readFile = vi.fn().mockResolvedValue({ ok: true, content: 'latest on disk' });
+  const saveFile = vi.fn().mockResolvedValue({ ok: true, bytes: 5 });
+  vi.stubGlobal('window', { api: { readFile, saveFile } });
+  const { useUi, reopenLastClosedTab } = await import('./ui');
+  const ui = useUi.getState();
+  ui.openFile(file);
+  ui.updateContent(file.id, 'edits');
+  ui.openFile({ ...file, id: 'other:main.ts', workspaceId: 'other' });
+  await ui.closeFile(file.id);
+  await ui.closeFile('other:main.ts');
+  expect(useUi.getState().closedTabs).toEqual([
+    { workspaceId: 'other', relPath: 'main.ts' },
+    { workspaceId: 'work', relPath: 'main.ts' }
+  ]);
+  await reopenLastClosedTab();
+  await reopenLastClosedTab();
+  await reopenLastClosedTab();
+  await vi.runAllTimersAsync();
+  expect(readFile.mock.calls).toEqual([[{ workspaceId: 'other', relPath: 'main.ts' }], [{ workspaceId: 'work', relPath: 'main.ts' }]]);
+  expect(saveFile).toHaveBeenCalledExactlyOnceWith({ workspaceId: 'work', relPath: 'main.ts', content: 'edits' });
+  expect(useUi.getState().files).toMatchObject([
+    { id: 'other:main.ts', content: 'latest on disk', dirty: false },
+    { id: 'work:main.ts', content: 'latest on disk', dirty: false }
+  ]);
+  expect(useUi.getState().closedTabs).toEqual([]);
+});
+
+it('leaves the workspace untouched after a failed read and allows a retry', async () => {
+  const readFile = vi.fn().mockResolvedValueOnce({ ok: false, error: 'unavailable' }).mockResolvedValueOnce({ ok: true, content: 'saved' });
+  const saveFile = vi.fn();
+  vi.stubGlobal('window', { api: { readFile, saveFile } });
+  const { useUi, reopenLastClosedTab } = await import('./ui');
+  const ui = useUi.getState();
+  ui.openFile(file);
+  await ui.closeFile(file.id);
+  await expect(reopenLastClosedTab()).rejects.toThrow('unavailable');
+  expect(useUi.getState().files).toEqual([]);
+  await reopenLastClosedTab();
+  expect(useUi.getState().files).toEqual([{ ...file, content: 'saved' }]);
+  await vi.runAllTimersAsync();
+  expect(saveFile).not.toHaveBeenCalled();
+});
+
+it('preserves new edits if the target is opened while its workspace read is pending', async () => {
+  const readFile = vi.fn().mockResolvedValue({ ok: true, content: 'stale' });
+  vi.stubGlobal('window', { api: { readFile } });
+  const { useUi, openSavedFile } = await import('./ui');
+  const path = { workspaceId: 'work', relPath: 'main.ts' };
+  const opening = openSavedFile(path);
+  const ui = useUi.getState();
+  ui.openFile(file);
+  ui.updateContent(file.id, 'edited');
+  await opening;
+  await openSavedFile(path);
+  expect(readFile).toHaveBeenCalledExactlyOnceWith(path);
+  expect(useUi.getState().files).toMatchObject([{ dirty: true, content: 'edited' }]);
+});
+
+it('keeps the renamed tab separate when opening its original saved path', async () => {
+  const readFile = vi.fn().mockResolvedValue({ ok: true, content: 'original' });
+  vi.stubGlobal('window', { api: { readFile } });
+  const { useUi, openSavedFile } = await import('./ui');
+  useUi.getState().openFile({ ...file, relPath: 'renamed.ts' });
+  await openSavedFile({ workspaceId: 'work', relPath: file.relPath });
+  expect(useUi.getState().files).toMatchObject([
+    { id: file.id, relPath: 'renamed.ts', content: 'initial' },
+    { relPath: file.relPath, content: 'original' }
+  ]);
+  expect(useUi.getState().activeFileId).not.toBe(file.id);
+});
+
 it('preserves edited and closed demo files and reuses an unchanged demo tab', async () => {
   const saveFile = vi.fn().mockResolvedValue({ ok: true, bytes: 4 });
   vi.stubGlobal('window', { api: { listFiles: async () => ({ files: [{ relPath: 'analysis-demo-2.ts' }] }), saveFile } });
@@ -78,6 +167,7 @@ it('keeps a dirty tab open when the write on close fails', async () => {
   ui.updateContent(file.id, 'edited');
   await ui.closeFile(file.id);
   expect(useUi.getState().files).toMatchObject([{ content: 'edited', dirty: true }]);
+  expect(useUi.getState().closedTabs).toEqual([]);
   expect(useUi.getState().saveErrors[file.id]).toContain('disk full');
   const other = { ...file, id: 'work:other.ts', relPath: 'other.ts' };
   vi.stubGlobal('window', { api: { saveFile: vi.fn().mockResolvedValue({ ok: true, bytes: 7 }) } });

@@ -31,7 +31,27 @@ it('recovers the run controls when the start request rejects', async () => {
   const { useRun } = await import('./run');
   vi.stubGlobal('window', { api: { startRun: async () => { throw new Error('workspace write failed'); } } });
   await useRun.getState().requestStart();
-  expect(useRun.getState()).toMatchObject({ phase: 'idle', notice: expect.stringContaining('workspace write failed') });
+  expect(useRun.getState()).toMatchObject({ phase: 'idle', failedStage: 'bridge', notice: expect.stringContaining('workspace write failed') });
+});
+
+it('attributes failed starts to the source, clears old versions and resets diagnostics on retry', async () => {
+  const { useRun } = await import('./run');
+  const startRun = vi.fn()
+    .mockResolvedValueOnce({ ok: false, stage: 'runtime', message: 'Runtime unavailable' })
+    .mockResolvedValueOnce({ ok: false, stage: 'transform', errors: [{ line: 3, column: 8, text: 'Expected expression' }] })
+    .mockResolvedValueOnce({ ok: true, runId: 'retry', runtimeVersion: '24.18.0' });
+  vi.stubGlobal('window', { api: { startRun } });
+  useRun.setState({ lastRuntimeId: 'browser', runtimeVersion: '14.2' });
+  await useRun.getState().requestStart();
+  expect(useRun.getState()).toMatchObject({
+    runPath: 'example.js', lastRuntimeId: 'node', runtimeVersion: null, failedStage: 'runtime', notice: 'Runtime unavailable'
+  });
+  await useRun.getState().requestStart();
+  expect(useRun.getState()).toMatchObject({
+    failedStage: 'transform', notice: 'Build failed at 3:8 — Expected expression', lines: [{ stream: 'stderr', text: '3:8 Expected expression' }]
+  });
+  await useRun.getState().requestStart();
+  expect(useRun.getState()).toMatchObject({ failedStage: null, notice: null, lines: [], runtimeVersion: '24.18.0' });
 });
 
 it('starts the script in its own workspace', async () => {

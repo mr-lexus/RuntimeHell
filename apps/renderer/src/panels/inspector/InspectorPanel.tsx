@@ -1,6 +1,7 @@
 import { List, type RowComponentProps } from 'react-window';
 import { useCallback, useMemo, useState } from 'react';
-import { useRun } from '../../state/run';
+import { useRun, useRunSourceStatus } from '../../state/run';
+import { StaleOutputMessage } from '../console/StaleOutputMessage';
 import { flattenValue } from './inspector-tree';
 
 const ROW_HEIGHT = 20;
@@ -65,10 +66,8 @@ function InspectorRow({ ariaAttributes, index, items, onToggle, style }: RowComp
 
 export function InspectorPanel({ fileId }: InspectorPanelProps): React.JSX.Element {
   const reports = useRun((s) => s.reports);
-  const runFileId = useRun((s) => s.runFileId);
-  // Reports belong to a run/source slot. Do not show the previous tab's
-  // captures after the user switches source tabs.
-  const visibleReports = fileId === undefined || (fileId !== null && runFileId === fileId) ? reports : [];
+  const sourceStatus = useRunSourceStatus(fileId);
+  const visibleReports = sourceStatus === 'other' ? [] : reports;
   const [expandedByRoot, setExpanded] = useState<Record<number, ReadonlySet<string>>>({});
 
   const rowsByRoot = useMemo(() => {
@@ -102,17 +101,20 @@ export function InspectorPanel({ fileId }: InspectorPanelProps): React.JSX.Eleme
     return flattened;
   }, [rowsByRoot, visibleReports]);
 
-  if (visibleReports.length === 0) {
-    return <div className="rh-inspector-empty">No captured values yet — run the file.</div>;
-  }
-
   return (
-    <List
-      rowComponent={InspectorRow}
-      rowCount={allRows.length}
-      rowHeight={ROW_HEIGHT}
-      rowProps={{ items: allRows, onToggle: toggle }}
-      style={{ height: '100%', minHeight: 0, width: '100%' }}
-    />
+    <>
+      {sourceStatus === 'stale' && <StaleOutputMessage />}
+      {visibleReports.length === 0 ? (
+        <div className="rh-inspector-empty">No captured values yet — run the file.</div>
+      ) : (
+        <List
+          rowComponent={InspectorRow}
+          rowCount={allRows.length}
+          rowHeight={ROW_HEIGHT}
+          rowProps={{ items: allRows, onToggle: toggle }}
+          style={{ height: '100%', minHeight: 0, width: '100%' }}
+        />
+      )}
+    </>
   );
 }

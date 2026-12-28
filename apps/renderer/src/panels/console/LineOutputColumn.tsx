@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useRun, type InlineConsoleEntry } from '../../state/run';
+import { useRun, useRunSourceStatus, type InlineConsoleEntry } from '../../state/run';
+import { StaleOutputMessage } from './StaleOutputMessage';
 import type { EditorScrollController } from '../../editor/CodeEditor';
 import type { SerializedValue } from '@rh/protocol';
 import { detectConsoleTable, detectTable, type TableShape } from './table-shape';
@@ -493,7 +494,7 @@ export function LineOutputColumn({
 }): React.JSX.Element {
   const inlineByLine = useRun((s) => s.inlineByLine);
   const resultByLine = useRun((s) => s.resultByLine);
-  const runFileId = useRun((s) => s.runFileId);
+  const sourceStatus = useRunSourceStatus(fileId);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [expandedLine, setExpandedLine] = useState<number | null>(null);
   const [width, setWidth] = useState<number>(readStoredWidth);
@@ -531,7 +532,7 @@ export function LineOutputColumn({
 
   useEffect(() => {
     setExpandedLine(null);
-  }, [fileId, runFileId]);
+  }, [fileId, sourceStatus]);
 
   /* click outside closes expanded row */
   useEffect(() => {
@@ -551,7 +552,7 @@ export function LineOutputColumn({
   useEffect(() => () => dragCleanupRef.current?.(), []);
 
   const rows = useMemo(() => {
-    if (fileId === null || runFileId !== fileId) return {};
+    if (sourceStatus !== 'current') return {};
     const map: Record<number, RowOut> = {};
     for (const [ls, items] of Object.entries(inlineByLine)) {
       const ln = Number(ls);
@@ -578,7 +579,7 @@ export function LineOutputColumn({
       }
     }
     return map;
-  }, [fileId, inlineByLine, resultByLine, runFileId]);
+  }, [inlineByLine, resultByLine, sourceStatus]);
 
   const toggleLine = (ln: number): void => {
     setExpandedLine((prev) => (prev === ln ? null : ln));
@@ -684,6 +685,7 @@ export function LineOutputColumn({
         onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(86,156,214,0.35)'; }}
         onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
       />
+      {sourceStatus === 'stale' && <StaleOutputMessage />}
       <div
         ref={containerRef}
         style={{

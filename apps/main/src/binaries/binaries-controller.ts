@@ -11,6 +11,7 @@ import type {
   BinaryInstallResponse,
   BinaryProgressEvent,
   BinaryRemoveResponse,
+  BinariesListRequest,
   BinariesListResponse,
   ManifestEntry,
   NvmInfo,
@@ -124,24 +125,27 @@ export class BinariesController {
     return rows;
   }
 
-  async list(): Promise<BinariesListResponse> {
+  async list({ localOnly = false }: BinariesListRequest = {}): Promise<BinariesListResponse> {
     const [manifest, nvm, systems, browsers] = await Promise.all([
       readManifest(),
       this.detectNvm(),
       Promise.all(RUNTIME_IDS.map((id) => this.detectSystem(id))),
-      Promise.all(BROWSER_IDS.map((id) => this.detectBrowser(id)))
+      localOnly ? [] : Promise.all(BROWSER_IDS.map((id) => this.detectBrowser(id)))
     ]);
     const systemRuntimes: Record<string, SystemRuntimeInfo | null> = {};
     RUNTIME_IDS.forEach((id, i) => {
       systemRuntimes[id] = systems[i] ?? null;
     });
     const systemBrowsers: Record<string, SystemRuntimeInfo | null> = {};
-    BROWSER_IDS.forEach((id, i) => {
+    if (!localOnly) BROWSER_IDS.forEach((id, i) => {
       systemBrowsers[id] = browsers[i] ?? null;
     });
 
     const availableVersions: Record<string, RuntimeVersionRow[]> = {};
     const availableErrors: Record<string, string> = {};
+    const installed = manifest.entries.filter((e) => e.installedPath !== undefined);
+    // The run selector only needs the local inventory, never remote version indexes.
+    if (localOnly) return { systemRuntimes, systemBrowsers, nvm, installed, availableVersions, availableErrors };
     await Promise.all(
       MANAGED_RUNTIME_IDS.map(async (id) => {
         availableVersions[id] = [];
@@ -163,7 +167,6 @@ export class BinariesController {
 
     // Return every managed binary so the Runtimes panel can manage both
     // complete runtimes and low-level analysis engines from one surface.
-    const installed = manifest.entries.filter((e) => e.installedPath !== undefined);
     return { systemRuntimes, systemBrowsers, nvm, installed, availableVersions, availableErrors };
   }
 

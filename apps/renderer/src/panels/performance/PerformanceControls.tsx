@@ -1,33 +1,10 @@
 import { useEffect, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import type { PerformanceCase, PerformanceTargetOption, PerformanceTargetSelection } from '@rh/protocol';
+import type { PerformanceTargetOption, PerformanceTargetSelection } from '@rh/protocol';
 import { performanceTargetKey, usePerformance } from '../../state/performance';
 import { Button } from '../../ui/primitives';
 import { Dialog } from '../../ui/Dialog';
 import { Icon } from '../../ui/Icon';
-
-interface FileLike { id: string; relPath: string; content: string; }
-
-function livePerformanceCases(cases: readonly PerformanceCase[], files: readonly FileLike[]): PerformanceCase[] {
-  return cases.map((item) => {
-    const ref = item.sourceRef;
-    if (ref === undefined) return item;
-    const file = files.find((candidate) => (ref.fileId !== undefined && candidate.id === ref.fileId) || candidate.relPath === ref.relPath);
-    if (file === undefined || item.sourceMode !== 'selection') return file === undefined ? item : { ...item, body: file.content.trim(), sourceSnapshot: undefined };
-    const lines = file.content.split(/\r?\n/);
-    const start = Math.max(0, ref.startLine - 1);
-    const end = Math.min(lines.length - 1, ref.endLine - 1);
-    if (start > end || lines[start] === undefined) return item;
-    const selected = lines.slice(start, end + 1);
-    if (selected.length === 1) selected[0] = (selected[0] ?? '').slice(Math.max(0, ref.startCol - 1), Math.max(0, ref.endCol - 1));
-    else {
-      selected[0] = (selected[0] ?? '').slice(Math.max(0, ref.startCol - 1));
-      const last = selected.length - 1;
-      selected[last] = (selected[last] ?? '').slice(0, Math.max(0, ref.endCol - 1));
-    }
-    return { ...item, body: selected.join('\n').trim() || item.body, sourceSnapshot: undefined };
-  });
-}
 
 function RunMatrixDialog({ open, onClose }: { open: boolean; onClose: () => void }): React.JSX.Element | null {
   const state = usePerformance(useShallow(({ catalog, runTargets, running, setRunTargets }) => ({ catalog, runTargets, running, setRunTargets })));
@@ -71,10 +48,10 @@ function PerformanceRunMatrixControl(): React.JSX.Element {
   const state = usePerformance(useShallow(({ runTargets, running, loadingCatalog, refreshCatalog }) => ({ runTargets, running, loadingCatalog, refreshCatalog })));
   const [open, setOpen] = useState(false);
   const runCount = state.runTargets.reduce((count, item) => count + item.profiles.length, 0);
-  return <><Button className="rh-perf-run-matrix-button" onClick={() => setOpen(true)} disabled={state.running || state.loadingCatalog} title="Choose runtimes and optimizer profiles">{runCount ? `Runtimes · ${runCount} runs` : 'Choose runtimes'}</Button><Button onClick={() => void state.refreshCatalog(true)} disabled={state.running || state.loadingCatalog} title="Check installed runtimes again" aria-label="Refresh runtimes">↻</Button><RunMatrixDialog open={open} onClose={() => setOpen(false)} /></>;
+  return <><Button className="rh-perf-run-matrix-button" onClick={() => setOpen(true)} disabled={state.running || state.loadingCatalog} title="Choose runtimes and optimizer profiles">{runCount ? `Runtimes · ${runCount} ${runCount === 1 ? 'run' : 'runs'}` : 'Choose runtimes'}</Button><Button onClick={() => void state.refreshCatalog(true)} disabled={state.running || state.loadingCatalog} title="Check installed runtimes again" aria-label="Refresh runtimes">↻</Button><RunMatrixDialog open={open} onClose={() => setOpen(false)} /></>;
 }
 
-export function PerformanceControls({ files }: { files: readonly FileLike[] }): React.JSX.Element {
+export function PerformanceControls({ blocked }: { blocked: boolean }): React.JSX.Element {
   const state = usePerformance(useShallow(({ running, cancelling, loadingCatalog, measurement, cases, runTargets, run, cancel, setMeasurement, applyPreset }) => ({ running, cancelling, loadingCatalog, measurement, cases, runTargets, run, cancel, setMeasurement, applyPreset })));
   const [measurementOpen, setMeasurementOpen] = useState(false);
   const setNumber = (key: 'samples' | 'iterationsPerSample', value: string): void => {
@@ -84,7 +61,7 @@ export function PerformanceControls({ files }: { files: readonly FileLike[] }): 
   return <div className="rh-perf-header-controls" aria-label="Performance measurement controls">
     <PerformanceRunMatrixControl />
     <Button onClick={() => setMeasurementOpen(true)} title="Configure samples, cycles, warmup, timeout and garbage collection">Measurement settings</Button>
-    {state.running ? <Button variant="danger" disabled={state.cancelling} onClick={() => void state.cancel()}>{state.cancelling ? 'Stopping…' : 'Stop'}</Button> : <Button variant="primary" onClick={() => void state.run(livePerformanceCases(state.cases, files))} disabled={state.loadingCatalog || state.cases.length === 0 || state.runTargets.length === 0}>Run comparison</Button>}
+    {state.running ? <Button variant="danger" disabled={state.cancelling} onClick={() => void state.cancel()}>{state.cancelling ? 'Stopping…' : 'Stop'}</Button> : <Button variant="primary" onClick={() => void state.run()} disabled={blocked || state.loadingCatalog || state.cases.length === 0 || state.runTargets.length === 0}>Run comparison</Button>}
     {measurementOpen && <Dialog label="Measurement settings" className="rh-measurement-dialog" onClose={() => setMeasurementOpen(false)}><header className="rh-dialog-heading"><div><h2>Measurement settings</h2><p>Balance speed and statistical confidence.</p></div><Button aria-label="Close measurement settings" onClick={() => setMeasurementOpen(false)}><Icon name="close" /></Button></header><div className="rh-measurement-fields">
     <div className="rh-perf-header-presets">{(['quick', 'reliable'] as const).map((preset) => <Button key={preset} title={preset === 'quick' ? '5 samples · 250 cycles' : '30 samples · 1,000 cycles'} onClick={() => state.applyPreset(preset)} disabled={state.running}>{preset}</Button>)}</div>
     <label title="Number of measured samples">samples<input type="number" min={3} max={200} value={state.measurement.samples} disabled={state.running} onChange={(event) => setNumber('samples', event.target.value)} /></label>

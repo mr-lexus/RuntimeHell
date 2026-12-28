@@ -6,9 +6,9 @@
  * main process additionally enforces single-flight per workspace.
  */
 import { create } from 'zustand';
-import type { RunEvent, RunStartResponse, RuntimeId, SerializedValue } from '@rh/protocol';
+import type { RunEvent, RunStartRejected, RunStartResponse, RuntimeId, SerializedValue } from '@rh/protocol';
 import { detectSourceLanguage, type DetectedLanguage } from '../editor/language-detection';
-import { getActiveFile, type OpenFile } from './ui.js';
+import { getActiveFile, useUi, type OpenFile } from './ui.js';
 import { useRuntimes } from './runtimes.js';
 import { valueForLine, type CapturedReport } from './line-results';
 
@@ -38,6 +38,11 @@ export interface InlineConsoleEntry {
   readonly args?: SerializedValue[];
 }
 
+/** Sequence numbers span both structured events and raw output chunks. */
+export type ConsoleEventRow =
+  | { seq: number; entry: InlineConsoleEntry }
+  | { seq: number; result: CapturedReport };
+
 /** Language mode for the run pipeline. Automatic derives a concrete language from the active source. */
 export type RunLang = 'auto' | DetectedLanguage;
 export type ResolvedRunLang = DetectedLanguage;
@@ -52,11 +57,16 @@ interface RunState {
   runId: string | null;
   /** Source file that produced the current inline output/result maps. */
   runFileId: string | null;
+  runPath: string | null;
+  failedStage: RunStartRejected['stage'] | 'bridge' | null;
+  requestedVersion: string | undefined;
+  runSource: string | null;
   runtimeVersion: string | null;
   /** Runtime id that executed the last run (runtime switching). */
   lastRuntimeId: RuntimeId | null;
   timeoutMs: number;
   lines: ConsoleLine[];
+  consoleEntries: ConsoleEventRow[];
   reports: CapturedReport[];
   inlineByLine: Record<number, InlineConsoleEntry[]>;
   resultByLine: Record<number, SerializedValue>;
@@ -81,6 +91,19 @@ interface RunState {
 let seqCounter = 0;
 let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 
+export function runSourceStatus(
+  run: Pick<RunState, 'runFileId' | 'runSource'>,
+  file: Pick<OpenFile, 'id' | 'content'> | null | undefined
+): 'other' | 'current' | 'stale' {
+  if (!file || file.id !== run.runFileId) return 'other';
+  return file.content === run.runSource ? 'current' : 'stale';
+}
+
+export function useRunSourceStatus(fileId: string | null | undefined): ReturnType<typeof runSourceStatus> {
+  const file = useUi((s) => s.files.find((item) => item.id === fileId));
+  return useRun((s) => fileId === undefined ? 'current' : runSourceStatus(s, file));
+}
+
 function api(): Window['api'] | null {
   return typeof window !== 'undefined' && window.api ? window.api : null;
 }
@@ -104,14 +127,21 @@ function pushLine(lines: ConsoleLine[], stream: ConsoleLine['stream'], text: str
 function appendOutput(lines: ConsoleLine[], stream: ConsoleLine['stream'], chunk: string): ConsoleLine[] {
   if (!chunk) return lines;
   const next = [...lines];
-  const previous = next.at(-1);
-  const partial = previous?.stream === stream && previous.partial ? next.pop() : undefined;
+  // A chunk from the other stream can arrive between two pieces of the same line.
+  let previous = next.length - 1;
+  while (previous >= 0 && next[previous]?.stream !== stream) previous--;
+  const partial = next[previous]?.partial ? next[previous] : undefined;
   const parts = ((partial?.text ?? '') + chunk).split('\n');
   const tail = parts.pop()!;
-  for (const [i, text] of parts.entries()) {
-    next.push({ seq: i === 0 && partial ? partial.seq : ++seqCounter, stream, text: text.replace(/\r$/, '') });
+  if (partial) {
+    if (!parts.length) {
+      next[previous] = { ...partial, text: tail };
+      return next;
+    }
+    next[previous] = { seq: partial.seq, stream, text: parts.shift()!.replace(/\r$/, '') };
   }
-  if (tail) next.push({ seq: parts.length === 0 && partial ? partial.seq : ++seqCounter, stream, text: tail, partial: true });
+  for (const text of parts) next.push({ seq: ++seqCounter, stream, text: text.replace(/\r$/, '') });
+  if (tail) next.push({ seq: ++seqCounter, stream, text: tail, partial: true });
   return next.slice(-MAX_LINES);
 }
 
@@ -130,10 +160,15 @@ export const useRun = create<RunState>((set, get) => ({
   phase: 'idle',
   runId: null,
   runFileId: null,
+  runPath: null,
+  failedStage: null,
+  requestedVersion: undefined,
+  runSource: null,
   runtimeVersion: null,
   lastRuntimeId: null,
   timeoutMs: 5000,
   lines: [],
+  consoleEntries: [],
   reports: [],
   inlineByLine: {},
   resultByLine: {},
@@ -167,8 +202,13 @@ export const useRun = create<RunState>((set, get) => ({
       set({ notice: 'no file open' });
       return;
     }
-    set({ phase: 'running', runId: null, runFileId: file.id, lines: [], reports: [], inlineByLine: {}, resultByLine: {}, lastExit: null, notice: null, pendingEvents: [] });
     const rt = useRuntimes.getState();
+    set({
+      phase: 'running', runId: null, runFileId: file.id, runPath: file.relPath, runSource: file.content,
+      lastRuntimeId: rt.activeRuntime, requestedVersion: rt.selected[rt.activeRuntime], runtimeVersion: null, failedStage: null,
+      lines: [], consoleEntries: [], reports: [], inlineByLine: {}, resultByLine: {},
+      lastExit: null, notice: null, pendingEvents: []
+    });
     const language = resolveRunLanguage(get().lang, file);
     let response: RunStartResponse;
     try {
@@ -182,17 +222,19 @@ export const useRun = create<RunState>((set, get) => ({
         lang: language
       });
     } catch (error) {
-      set({ phase: 'idle', pendingEvents: [], notice: error instanceof Error ? error.message : String(error) });
+      set({ phase: 'idle', pendingEvents: [], failedStage: 'bridge', notice: error instanceof Error ? error.message : String(error) });
       return;
     }
     if (!response.ok) {
-      set({ phase: 'idle', pendingEvents: [] });
+      set({ phase: 'idle', pendingEvents: [], failedStage: response.stage });
       if (response.stage === 'transform' || response.stage === 'transpile') {
         let lines = get().lines;
         for (const err of response.errors ?? []) {
           lines = pushLine(lines, 'stderr', `${err.line ? `${err.line}:${err.column ?? 1} ` : ''}${err.text}`);
         }
-        set({ lines, notice: `${response.stage} failed` });
+        const first = response.errors?.[0];
+        const position = first?.line ? ` at ${first.line}:${first.column ?? 1}` : '';
+        set({ lines, notice: first ? `Build failed${position} — ${first.text}` : `${response.stage} failed` });
       } else if (response.stage === 'active') {
         set({ notice: 'a run is already active' });
       } else {
@@ -202,7 +244,7 @@ export const useRun = create<RunState>((set, get) => ({
     }
     const stopRequested = get().phase === 'cancelling';
     const pendingEvents = get().pendingEvents.filter((event) => event.runId === response.runId);
-    set({ runId: response.runId, runtimeVersion: response.runtimeVersion, lastRuntimeId: rt.activeRuntime, pendingEvents: [] });
+    set({ runId: response.runId, runtimeVersion: response.runtimeVersion, pendingEvents: [] });
     // Replay in arrival order after correlation is established. This prevents
     // a short browser run from losing its console/result/exit events while the
     // renderer is still awaiting the startRun IPC response.
@@ -264,20 +306,25 @@ export const useRun = create<RunState>((set, get) => ({
         const byLine = { ...state.inlineByLine };
         const existing = byLine[entry.line] ?? [];
         byLine[entry.line] = [...existing, entry];
-        set({ inlineByLine: byLine });
-        // Classic console text arrives via the normal stdout pump (bootstrap
-        // echoes 'L{line}: {text}'), so no duplicate push here.
+        const consoleEntries = [...state.consoleEntries, { seq: ++seqCounter, entry }].slice(-MAX_LINES);
+        set({ inlineByLine: byLine, consoleEntries });
         break;
       }
       case 'result': {
         const nextReports = upsertReport(state.reports, e.index, e.value, e.line);
         const nextByLine = { ...state.resultByLine };
-        const line = nextReports.find((report) => report.index === e.index)?.line;
+        const result = nextReports.find((report) => report.index === e.index)!;
+        const line = result.line;
         if (typeof line === 'number' && line > 0) {
           const value = valueForLine(nextReports, line);
           if (value) nextByLine[line] = value;
         }
-        set({ reports: nextReports, resultByLine: nextByLine });
+        // A promise settles in its original slot, even if other calls have logged since.
+        const index = state.consoleEntries.findIndex((row) => 'result' in row && row.result.index === e.index);
+        const consoleEntries = index === -1
+          ? [...state.consoleEntries, { seq: ++seqCounter, result }].slice(-MAX_LINES)
+          : state.consoleEntries.map((row, i) => i === index ? { seq: row.seq, result } : row);
+        set({ reports: nextReports, resultByLine: nextByLine, consoleEntries });
         break;
       }
       case 'exit':
@@ -296,5 +343,5 @@ export const useRun = create<RunState>((set, get) => ({
     }
   },
 
-  clearConsole: () => set({ lines: [], inlineByLine: {}, notice: null })
+  clearConsole: () => set({ lines: [], consoleEntries: [], notice: null })
 }));

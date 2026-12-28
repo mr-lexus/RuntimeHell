@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { usePerformance } from '../../state/performance';
 import { ProgressBar } from '../../ui/ProgressBar';
+import { performanceSummary } from './performance-summary';
 
 const phases = { resolving: 'Checking runtimes', preparing: 'Preparing code', warmup: 'Warming up', measurement: 'Measuring' };
 const outcomes = { completed: 'Comparison complete', partial: 'Completed with errors', cancelled: 'Comparison stopped', failed: 'Comparison failed' };
@@ -27,20 +28,22 @@ export function PerformanceStatus({ active }: { active: boolean }): React.JSX.El
 
   if (!busy && !state.outcome) return null;
   const probing = state.loadingCatalog && !state.running;
+  const summary = !probing && state.outcome === 'completed' && state.results.length > 0
+    ? performanceSummary(state.results, state.measured?.cases.length ?? state.cases.length) : null;
   const value = probing || (state.running && state.progressTotal === 0) ? undefined : state.progressTotal > 0 ? state.progressCompleted / state.progressTotal : 0;
   const startedAt = probing ? catalogStartedAt : state.startedAt;
   const elapsed = duration(startedAt === null ? 0 : (state.finishedAt && !probing ? state.finishedAt : now) - startedAt);
   const title = probing ? 'Finding available runtimes' : state.cancelling ? 'Stopping safely…'
-    : state.outcome ? outcomes[state.outcome] : value !== undefined && value >= 1 ? 'Finalizing results'
+    : state.outcome ? summary?.title ?? outcomes[state.outcome] : value !== undefined && value >= 1 ? 'Finalizing results'
     : phases[state.progressPhase ?? 'resolving'];
   const detail = probing ? 'Checking installed runtimes and supported profiles. This can take a few seconds.'
     : state.cancelling ? 'Waiting for the active process to exit. Completed results will be kept.'
-    : state.outcome === 'failed' && state.totalGroups === 0 ? 'Could not start. See the error in Results.'
-    : state.outcome ? `${state.completedGroups} of ${state.totalGroups} runtime/profile runs succeeded${state.outcome === 'partial' || state.outcome === 'failed' ? ' · See errors in Results' : ''}.`
+    : state.outcome === 'failed' ? null
+    : state.outcome ? summary?.warning ?? `${state.completedGroups} of ${state.totalGroups} runtime/profile runs succeeded.`
     : state.progress;
   return <section className={`rh-perf-status is-${probing ? 'probing' : state.outcome ?? 'running'}`} aria-label="Performance status">
     <div className="rh-perf-status-heading"><strong role="status">{title}</strong><span>{!probing && <>{state.completedGroups}/{state.totalGroups} runs · </>}{elapsed}{value !== undefined && <> · {Math.round(value * 100)}%</>}</span></div>
     <ProgressBar label={probing ? 'Runtime discovery' : 'Performance experiment progress'} value={value} active={busy} />
-    <div className="rh-perf-status-detail" title={detail}>{detail}</div>
+    {detail && <div className={`rh-perf-status-detail${summary?.warning ? ' is-warning' : ''}`} title={detail}>{detail}</div>}
   </section>;
 }

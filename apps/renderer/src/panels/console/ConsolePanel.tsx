@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useRun, type InlineConsoleEntry } from '../../state/run';
+import { useRun, useRunSourceStatus, type InlineConsoleEntry } from '../../state/run';
 import { restoreRunSnapshot, useUi } from '../../state/ui';
-import type { HistoryRecord, SerializedValue } from '@rh/protocol';
+import type { HistoryRecord, RuntimeId, SerializedValue } from '@rh/protocol';
+import { runStatus, runtimeLabel } from '../../ui/run-feedback';
 import { detectConsoleTable, detectTable, type TableShape } from './table-shape';
 import { BlockLoader } from '../../ui/primitives';
 import { primaryShortcut } from '../../platform-ui';
+import { consoleRows } from './console-rows';
+import { StaleOutputMessage } from './StaleOutputMessage';
 
 /* ── colour palette ──────────────────────────────────────────────────── */
 
@@ -148,11 +151,6 @@ function isExpandable(v: SerializedValue | null): boolean {
     v.t === 'error' || v.t === 'typedarray' ||
     ((v.t === 'function' || v.t === 'class') && (v.children?.length ?? 0) > 0);
 }
-
-/* ── regex to detect bootstrap stdout echo lines ─────────────────────── */
-// bootstrap.cjs writes "L{lineNumber}: {text}\n" to stdout for each console call.
-// We suppress these when structured entries exist for that line number.
-const BOOTSTRAP_ECHO_RE = /^L(\d+): /;
 
 /* ── table detection ─────────────────────────────────────────────────── */
 
@@ -342,9 +340,13 @@ function ConsoleArgsTree({ values }: { values: readonly SerializedValue[] }): Re
 function ConsoleEntryRow({
   entry,
   result,
+  line,
+  onRevealLine,
 }: {
   entry: InlineConsoleEntry | null;
   result: SerializedValue | null;
+  line?: number;
+  onRevealLine?: (line: number) => void;
 }): React.JSX.Element {
   const [expanded, setExpanded] = useState(false);
   const values = entry?.args ?? (result ? [result] : []);
@@ -418,23 +420,21 @@ function ConsoleEntryRow({
             ? <span><span style={{ color: C.dim }}>▶ </span><span style={{ color: C.coll }}>Table</span> <span style={{ color: C.dim, fontSize: 11 }}>({table.rows.length} rows)</span></span>
               : <ConsoleValueRow entry={entry} />
             )
-            : <span>→ {result ? inlineText(result) : ''}</span>
+            : <span>{result ? inlineText(result) : ''}</span>
           }
         </span>
 
         {/* source line tag */}
-        {entry && (
-          <span style={{
-            color: C.dim,
-            fontSize: 10,
-            flexShrink: 0,
-            background: 'rgba(255,255,255,0.04)',
-            padding: '0 5px',
-            borderRadius: 3,
-            lineHeight: '16px',
-          }}>
-            L{entry.line}
-          </span>
+        {line !== undefined && line > 0 && (
+          <button
+            type="button"
+            disabled={!onRevealLine}
+            title={onRevealLine ? `Go to line ${line}` : `Line ${line} in the executed code`}
+            onClick={(event) => { event.stopPropagation(); onRevealLine?.(line); }}
+            style={{ ...btnStyle, color: onRevealLine ? 'var(--accent-strong)' : C.dim, cursor: onRevealLine ? 'pointer' : 'default', flexShrink: 0, borderRadius: 3 }}
+          >
+            L{line}
+          </button>
         )}
       </div>
 
@@ -452,37 +452,31 @@ function ConsoleEntryRow({
 
 /* ── main console panel ──────────────────────────────────────────────── */
 
-/**
- * Chrome DevTools-like console panel.
- *
- * Deduplication: the bootstrap.cjs sends BOTH structured console frames
- * (__RH_CONSOLE__ on stderr → inlineByLine) AND raw stdout echoes
- * ("L{N}: text" → lines[]). We suppress the stdout echoes for lines that
- * already have structured entries, so the user sees exactly one row per
- * console call.
- */
 interface ConsolePanelProps {
   /** Source slot whose run output is currently being inspected. */
   fileId?: string | null;
+  onRevealLine?: (line: number) => void;
+  onManageRuntime?: (id: RuntimeId) => void;
 }
 
-export function ConsolePanel({ fileId }: ConsolePanelProps): React.JSX.Element {
+export function ConsolePanel({ fileId, onRevealLine, onManageRuntime }: ConsolePanelProps): React.JSX.Element {
   const workspaceId = useUi((s) => s.files.find((file) => file.id === fileId)?.workspaceId ?? 'default');
   const lines = useRun((s) => s.lines);
-  const inlineByLine = useRun((s) => s.inlineByLine);
-  const resultByLine = useRun((s) => s.resultByLine);
+  const consoleEntries = useRun((s) => s.consoleEntries);
+  const lastRuntimeId = useRun((s) => s.lastRuntimeId);
+  const runtimeVersion = useRun((s) => s.runtimeVersion);
+  const runPath = useRun((s) => s.runPath);
+  const failedStage = useRun((s) => s.failedStage);
+  const phase = useRun((s) => s.phase);
   const notice = useRun((s) => s.notice);
-  const runFileId = useRun((s) => s.runFileId);
+  const sourceStatus = useRunSourceStatus(fileId);
   const clearConsole = useRun((s) => s.clearConsole);
   const lastExit = useRun((s) => s.lastExit);
-  // Run output is scoped to the source slot that produced it. Without this
-  // guard, switching source tabs leaves the previous file's console visible.
-  // An omitted fileId keeps the panel usable in isolated/legacy mounts; the
-  // workbench always passes its active source id (including null).
-  const isCurrentSource = fileId === undefined || (fileId !== null && runFileId === fileId);
-  const visibleLines = isCurrentSource ? lines : [];
-  const visibleInlineByLine = isCurrentSource ? inlineByLine : {};
-  const visibleResultByLine = isCurrentSource ? resultByLine : {};
+  const isCurrentSource = sourceStatus !== 'other';
+  const rows = useMemo(() => isCurrentSource ? consoleRows(lines, consoleEntries, lastRuntimeId) : [],
+    [isCurrentSource, lines, consoleEntries, lastRuntimeId]);
+  const hasOutput = rows.length > 0;
+  const revealLine = sourceStatus === 'current' ? onRevealLine : undefined;
   const visibleNotice = isCurrentSource ? notice : null;
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const [history, setHistory] = useState<HistoryRecord[]>([]);
@@ -492,7 +486,7 @@ export function ConsolePanel({ fileId }: ConsolePanelProps): React.JSX.Element {
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ block: 'end' });
-  }, [visibleLines.length, Object.keys(visibleInlineByLine).length, Object.keys(visibleResultByLine).length]);
+  }, [rows.at(-1)?.seq]);
 
   useEffect(() => {
     let cancelled = false;
@@ -511,43 +505,15 @@ export function ConsolePanel({ fileId }: ConsolePanelProps): React.JSX.Element {
     return () => { cancelled = true; };
   }, [workspaceId, lastExit]);
 
-  // Build an ordered list of all source lines that have structured output
-  const structuredLineSet = useMemo(() => {
-    const s = new Set<number>();
-    for (const ln of Object.keys(visibleInlineByLine).map(Number)) {
-      if (Number.isFinite(ln) && ln > 0) s.add(ln);
-    }
-    for (const ln of Object.keys(visibleResultByLine).map(Number)) {
-      if (Number.isFinite(ln) && ln > 0) s.add(ln);
-    }
-    return s;
-  }, [visibleInlineByLine, visibleResultByLine]);
-
-  // Sort all line numbers with structured output
-  const structuredLineNums = useMemo(
-    () => Array.from(structuredLineSet).sort((a, b) => a - b),
-    [structuredLineSet],
-  );
-
-  // Filter raw stdout lines: suppress bootstrap echo lines ("L{N}: ...") when
-  // structured entries already exist for that line number.
-  const filteredLines = useMemo(() => {
-    return visibleLines.filter((line) => {
-      if (line.stream === 'stderr') return true; // always show stderr
-      const m = BOOTSTRAP_ECHO_RE.exec(line.text);
-      if (!m) return true; // not a bootstrap echo — keep it
-      const ln = Number(m[1]);
-      return !structuredLineSet.has(ln); // suppress only if structured covers it
-    });
-  }, [visibleLines, structuredLineSet]);
-
-  const hasStructured = structuredLineNums.length > 0;
-
   return (
     <div className="rh-console-panel">
+      {sourceStatus === 'stale' && <StaleOutputMessage />}
       {/* ── toolbar ── */}
-      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6, paddingBottom: 4, flexShrink: 0 }}>
-        {visibleNotice !== null && <span style={{ color: 'var(--warn)', fontSize: 11 }}>{visibleNotice}</span>}
+      <div className="rh-console-toolbar">
+        {isCurrentSource && lastRuntimeId && runPath && <div className="rh-console-origin">
+          <span title={runPath}>{runPath}</span>
+          <strong>{runtimeLabel(lastRuntimeId, runtimeVersion)}</strong>
+        </div>}
         {historyLoading && <BlockLoader className="rh-inline-loader" label="loading history" />}
         <button onClick={() => setShowHistory((v) => !v)} style={btnStyle}>
           history ({history.length})
@@ -556,6 +522,12 @@ export function ConsolePanel({ fileId }: ConsolePanelProps): React.JSX.Element {
           clear
         </button>
       </div>
+
+      {visibleNotice !== null && <div className="rh-run-alert" role="alert">
+        <span title={visibleNotice}>{visibleNotice}</span>
+        {failedStage === 'runtime' && lastRuntimeId && onManageRuntime &&
+          <button type="button" className="rh-button" onClick={() => onManageRuntime(lastRuntimeId)}>Find {runtimeLabel(lastRuntimeId, null)}</button>}
+      </div>}
 
       {/* ── history drawer ── */}
       {showHistory && (
@@ -582,47 +554,39 @@ export function ConsolePanel({ fileId }: ConsolePanelProps): React.JSX.Element {
 
       {/* ── console output ── */}
       <div className="rh-console-output">
-        {/* Structured console entries + expression results */}
-        {hasStructured && structuredLineNums.map((ln) => {
-          const entries = visibleInlineByLine[ln] ?? [];
-          const result = visibleResultByLine[ln];
-          const isMeaningfulResult = result !== undefined && result.t !== 'undefined';
-          if (entries.length === 0 && !isMeaningfulResult) return null;
+        {rows.map((row) => {
+          if ('entry' in row) {
+            return <ConsoleEntryRow key={row.seq} entry={row.entry} result={null} line={row.entry.line} onRevealLine={revealLine} />;
+          }
+          if ('result' in row) {
+            return <ConsoleEntryRow key={row.seq} entry={null} result={row.result.value} line={row.result.line} onRevealLine={revealLine} />;
+          }
           return (
-            <div key={ln}>
-              {entries.map((entry, idx) => (
-                <ConsoleEntryRow key={`e-${ln}-${idx}`} entry={entry} result={null} />
-              ))}
-              {isMeaningfulResult && (
-                <ConsoleEntryRow entry={null} result={result} />
-              )}
+            <div
+              key={row.seq}
+              style={{
+                whiteSpace: 'pre-wrap',
+                color: row.stream === 'stderr' ? C.err : 'var(--text-secondary)',
+                padding: '2px 8px 2px 22px',
+                fontSize: 12,
+                fontFamily: "'JetBrainsMono Nerd Font Mono', 'Cascadia Mono', Consolas, monospace",
+                lineHeight: '17px',
+                borderLeft: `3px solid ${row.stream === 'stderr' ? C.errBorder : 'transparent'}`,
+              }}
+            >
+              {row.text}
             </div>
           );
         })}
 
-        {/* Raw stdout/stderr lines (bootstrap echoes filtered out above) */}
-        {filteredLines.map((line) => (
-          <div
-            key={line.seq}
-            style={{
-              whiteSpace: 'pre-wrap',
-              color: line.stream === 'stderr' ? C.err : '#b0b0b0',
-              padding: '2px 8px 2px 22px',
-              fontSize: 12,
-              fontFamily: "'JetBrainsMono Nerd Font Mono', 'Cascadia Mono', Consolas, monospace",
-              lineHeight: '17px',
-              borderLeft: `3px solid ${line.stream === 'stderr' ? C.errBorder : 'transparent'}`,
-            }}
-          >
-            {line.text}
-          </div>
-        ))}
-
         {/* Empty state */}
-        {!hasStructured && filteredLines.length === 0 && (
+        {!hasOutput && visibleNotice === null && (
           <div style={{ padding: 16, color: C.dim, fontSize: 12, fontFamily: "'JetBrainsMono Nerd Font Mono', monospace", textAlign: 'center', marginTop: 8 }}>
             <div style={{ fontSize: 20, marginBottom: 6, opacity: 0.3 }}>◇</div>
-            No output yet — run the file ({primaryShortcut('Enter')})
+            {!isCurrentSource || !lastRuntimeId ? <>No output yet — run the file ({primaryShortcut('Enter')})</>
+              : phase !== 'idle' ? 'Waiting for output…'
+              : failedStage || lastExit?.killedBy || lastExit?.code !== 0 ? runStatus(phase, failedStage !== null, lastExit).label
+              : 'No console output'}
           </div>
         )}
 

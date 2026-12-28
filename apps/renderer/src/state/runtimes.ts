@@ -19,7 +19,7 @@ const SELECT_KEY = 'rh.runtime.selected';
 const LEGACY_SELECT_KEY = 'rh.runtime.selectedVersion';
 const ACTIVE_KEY = 'rh.runtime.activeRuntime';
 
-const RUNTIME_IDS: readonly RuntimeId[] = ['node', 'deno', 'bun', 'browser'];
+export const RUNTIME_IDS: readonly RuntimeId[] = ['node', 'deno', 'bun', 'browser'];
 
 /** Per-runtime system detection outcome, keyed by catalog entry id. */
 export interface RuntimeDetection {
@@ -71,6 +71,7 @@ interface RuntimesState {
   catalog: RuntimeCatalogEntry[];
   /** System-detection results for catalog entries, keyed by entry id. */
   detectionResults: Record<string, RuntimeDetection>;
+  checkLocal: () => Promise<void>;
   refresh: () => Promise<void>;
   bindEvents: () => (() => void) | undefined;
   install: (kind: 'runtime' | 'engine', id: string, version?: string) => Promise<void>;
@@ -113,6 +114,15 @@ function loadActiveRuntime(): RuntimeId {
   return 'node';
 }
 
+/** Until the local inventory is known, do not report an unprobed runtime as missing. */
+export function runtimeMissing(state: Pick<RuntimesState, 'systemRuntimes' | 'selected' | 'installed' | 'nvm'>, id: RuntimeId): boolean {
+  if (id === 'browser' || state.systemRuntimes[id] !== null) return false;
+  const choice = state.selected[id];
+  if (choice === 'system') return true;
+  if (id === 'node' && state.nvm?.versions.some((v) => choice ? choice === `nvm:${v.version}` : v.active)) return false;
+  return !state.installed.some((e) => e.kind === 'runtime' && e.id === id && e.installedPath !== undefined);
+}
+
 export const useRuntimes = create<RuntimesState>((set, get) => ({
   loadedOnce: false,
   loading: false,
@@ -128,6 +138,17 @@ export const useRuntimes = create<RuntimesState>((set, get) => ({
   notice: null,
   catalog: RUNTIME_CATALOG,
   detectionResults: {},
+
+  checkLocal: async () => {
+    if (!window.api || get().loadedOnce || get().loading || get().systemRuntimes.node !== undefined) return;
+    try {
+      const { systemRuntimes, installed, nvm } = await window.api.listBinaries({ localOnly: true });
+      // An install or a full catalog refresh may have finished during detection.
+      if (!get().loadedOnce) set({ systemRuntimes, installed, nvm });
+    } catch (error) {
+      set({ notice: error instanceof Error ? error.message : String(error) });
+    }
+  },
 
   refresh: async () => {
     if (!window.api) return;

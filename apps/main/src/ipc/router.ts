@@ -73,8 +73,7 @@ export function registerExecutionHandlers(register: Register, manager: Execution
 /** Binaries handlers bound to a controller instance (todo 12). */
 export function registerBinariesHandlers(register: Register, controller: BinariesController): void {
   register(IPC.binariesList, async (payload) => {
-    BinariesListRequestSchema.parse(payload ?? {});
-    return controller.list();
+    return controller.list(BinariesListRequestSchema.parse(payload ?? {}));
   });
   register(IPC.binariesInstall, async (payload) => {
     const req = BinaryInstallRequestSchema.parse(payload);

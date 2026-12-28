@@ -1,10 +1,29 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import type { BinaryProgressEvent } from '@rh/protocol';
-import { useRuntimes } from './runtimes';
+import { runtimeMissing, useRuntimes } from './runtimes';
 
 afterEach(() => {
   useRuntimes.setState(useRuntimes.getInitialState());
   vi.unstubAllGlobals();
+});
+
+it('distinguishes an unchecked runtime, a missing runtime, nvm and embedded Chromium', async () => {
+  const listBinaries = vi.fn(async () => ({
+    systemRuntimes: { node: null, bun: null, deno: null }, installed: [],
+    nvm: { versions: [{ version: '22.0.0', active: true }] }
+  }));
+  vi.stubGlobal('window', { api: { listBinaries } });
+  const { getState } = useRuntimes;
+  expect(runtimeMissing(getState(), 'bun')).toBe(false);
+  await getState().checkLocal();
+  await getState().checkLocal();
+  expect(listBinaries).toHaveBeenCalledExactlyOnceWith({ localOnly: true });
+  expect(getState().loadedOnce).toBe(false);
+  expect(runtimeMissing(getState(), 'bun')).toBe(true);
+  expect(runtimeMissing(getState(), 'browser')).toBe(false);
+  expect(runtimeMissing(getState(), 'node')).toBe(false);
+  useRuntimes.setState({ selected: { node: 'system' } });
+  expect(runtimeMissing(getState(), 'node')).toBe(true);
 });
 
 it('unlocks an unversioned engine install when the resolved download fails', async () => {

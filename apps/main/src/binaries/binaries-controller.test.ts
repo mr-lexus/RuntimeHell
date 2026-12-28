@@ -6,9 +6,10 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { BinaryProgressEvent, NvmInfo, RuntimeVersionRow } from '@rh/protocol';
-import { BinaryProgressEventSchema } from '@rh/protocol';
+import { BinariesListRequestSchema, BinariesListResponseSchema, BinaryProgressEventSchema, IPC } from '@rh/protocol';
+import { registerBinariesHandlers } from '../ipc/router.js';
 import { BinariesController } from './binaries-controller.js';
 
 let homeBackup: string | undefined;
@@ -68,6 +69,26 @@ function makeController(
 }
 
 describe('BinariesController.list', () => {
+  it('checks local run targets through IPC without fetching releases or probing desktop browsers', async () => {
+    const fetchAvailable = vi.fn(async () => []);
+    const detectBrowser = vi.fn(async () => null);
+    const controller = new BinariesController({
+      emitProgress: () => {}, fetchAvailable, detectBrowser,
+      detectSystem: async () => null, detectNvm: async () => NVM
+    });
+    const handlers = new Map<string, (payload: unknown) => Promise<unknown>>();
+    registerBinariesHandlers((channel, handler) => handlers.set(channel, handler), controller);
+    const list = handlers.get(IPC.binariesList)!;
+    expect(BinariesListRequestSchema.parse({})).toEqual({});
+    await expect(list({ localOnly: 'yes' })).rejects.toThrow();
+    const inventory = BinariesListResponseSchema.parse(await list({ localOnly: true }));
+    expect(inventory.systemRuntimes).toEqual({ node: null, deno: null, bun: null });
+    expect(inventory.nvm).toEqual(NVM);
+    expect(inventory.availableVersions).toEqual({});
+    expect(fetchAvailable).not.toHaveBeenCalled();
+    expect(detectBrowser).not.toHaveBeenCalled();
+  });
+
   it('returns per-runtime system detection + nvm + bounded available slice', async () => {
     const controller = makeController([], { exePath: 'C:/n.exe', version: '24.18.0' }, NVM);
     const list = await controller.list();

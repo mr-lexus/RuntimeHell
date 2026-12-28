@@ -20,6 +20,9 @@ import type { AnalyzeType, EditorScrollController, EditorTabModel } from '../edi
 import type { LazyVimAction, VimMode } from '../editor/vim-mode';
 import { getLazyVimHelpGroups } from '../editor/lazyvim-keymaps';
 import { useRun, type RunLang } from '../state/run';
+import { RUNTIME_IDS, runtimeMissing, useRuntimes } from '../state/runtimes';
+import { catalogName } from '../panels/runtimes/runtime-catalog';
+import { runStatus, runtimeLabel } from './run-feedback';
 import { usePackages } from '../state/packages';
 import { APP_LOGO_URL } from '../branding';
 import { Icon } from './Icon';
@@ -53,7 +56,7 @@ export interface WorkbenchShellProps {
   showOutputColumn: boolean;
   phase: 'idle' | 'running' | 'cancelling';
   runtimeVersion: string | null;
-  lastRuntimeId: string | null;
+  lastRuntimeId: RuntimeId | null;
   activeRuntime: RuntimeId;
   lastExit: { code: number | null; durationMs: number; killedBy: string | null } | null;
   autoRun: boolean;
@@ -113,6 +116,16 @@ const drawerItems: readonly { id: DrawerTab; label: string }[] = [
 
 const VIM_HELP_GROUPS = getLazyVimHelpGroups();
 
+function RuntimePicker({ value, onChange }: { value: RuntimeId; onChange: (id: RuntimeId) => void }): React.JSX.Element {
+  const runtimes = useRuntimes();
+  return <select className="rh-runtime-quick-select" aria-label="Run with runtime" value={value}
+    data-missing={runtimeMissing(runtimes, value)}
+    onFocus={() => void runtimes.checkLocal()}
+    onChange={(event) => onChange(event.target.value as RuntimeId)}>
+    {RUNTIME_IDS.map((id) => <option key={id} value={id}>{catalogName(id)}{runtimeMissing(runtimes, id) ? ' · Not detected' : ''}</option>)}
+  </select>;
+}
+
 interface TabContextMenuState {
   fileId: string;
   x: number;
@@ -147,6 +160,7 @@ export function WorkbenchShell(props: WorkbenchShellProps): React.JSX.Element {
   const [vimHelpOpen, setVimHelpOpen] = useState(false);
   const [layoutOpen, setLayoutOpen] = useState(false);
   const [toolMaximized, setToolMaximized] = useState(false);
+  const [catalogTarget, setCatalogTarget] = useState<{ id: string }>();
   const [viewportWidth, setViewportWidth] = useState(window.innerWidth);
   const [visitedTools, setVisitedTools] = useState<ReadonlySet<DrawerTab>>(new Set());
   const stageRef = useRef<HTMLDivElement>(null);
@@ -327,8 +341,28 @@ export function WorkbenchShell(props: WorkbenchShellProps): React.JSX.Element {
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [props.files, props.activeFileId, props.onCloseFile, props.onMoveFile, props.onSetActive, props.settings.editor.vimMode]);
-  const statusKind = props.phase !== 'idle' ? 'running' : props.lastExit?.code === 0 ? 'ready' : props.lastExit?.code !== null && props.lastExit !== null ? 'error' : 'idle';
-  const activeRuntimeLabel = props.activeRuntime ?? props.lastRuntimeId ?? 'node';
+  const runFileId = useRun((s) => s.runFileId);
+  const failedStage = useRun((s) => s.failedStage);
+  const notice = useRun((s) => s.notice);
+  const requestedVersion = useRun((s) => s.requestedVersion);
+  const selectedVersion = useRuntimes((s) => s.selected[props.activeRuntime]);
+  const missing = useRuntimes((s) => runtimeMissing(s, props.activeRuntime));
+  const sameFile = runFileId !== null && runFileId === props.activeFileId;
+  const status = runStatus(props.phase, sameFile && failedStage !== null, sameFile ? props.lastExit : null);
+  const runFailure = sameFile && status.status === 'error';
+  const showFailure = runFailure && (!toolsOpen || props.drawerTab !== 'console');
+  const { lastRuntimeId, activeRuntime } = props;
+  const version = lastRuntimeId === activeRuntime && requestedVersion === selectedVersion ? props.runtimeVersion : null;
+  const runtimeBadge = version && activeRuntime !== 'browser'
+    ? `${activeRuntime.toUpperCase()} v${version}`
+    : runtimeLabel(activeRuntime, version) + (missing ? ' · Not detected' : '');
+  const openTool = (drawerTab: DrawerTab): void => {
+    props.onPatchSettings({ layout: { focusMode: false, drawerOpen: true, drawerTab } });
+  };
+  const showCatalogEntry = (id: string): void => {
+    setCatalogTarget({ id });
+    openTool('runtimes');
+  };
   const selectTab = (tab: DrawerTab): void => {
     if (focusMode) props.onPatchSettings({ layout: { focusMode: false } });
     if (props.settingsViewActive) {
@@ -437,7 +471,7 @@ export function WorkbenchShell(props: WorkbenchShellProps): React.JSX.Element {
         <button className="rh-command-trigger" onClick={props.onOpenPalette} title={`Search files and commands (${primaryShortcut('Shift+P')})`}><Icon name="search" /><span>Search files and commands</span><KeyboardHint>{primaryShortcut('Shift+P')}</KeyboardHint></button>
         <div className="rh-titlebar-actions">
           <div className="rh-titlebar-editor-controls" aria-label="Editor controls">
-          <select className="rh-runtime-quick-select" aria-label="Run with runtime" value={props.activeRuntime} onChange={(event) => props.onPatchSettings({ prefs: { defaultRuntime: event.target.value as RuntimeId } })}><option value="node">Node.js</option><option value="deno">Deno</option><option value="bun">Bun</option><option value="browser">Chromium</option></select>
+          <RuntimePicker value={props.activeRuntime} onChange={(defaultRuntime) => props.onPatchSettings({ prefs: { defaultRuntime } })} />
           <Button variant={props.phase === 'idle' ? 'primary' : 'danger'} className="rh-titlebar-run" onClick={props.phase === 'idle' ? props.onRun : props.onCancel} disabled={!props.activeFile || props.phase === 'cancelling'} aria-label={props.phase === 'idle' ? `Run source (${primaryShortcut('Enter')})` : 'Stop run'} title={props.phase === 'idle' ? `Run source (${primaryShortcut('Enter')})` : 'Stop run'}><Icon name={props.phase === 'idle' ? 'play' : 'stop'} /><span>{props.phase === 'idle' ? 'Run' : props.phase === 'cancelling' ? 'Stopping' : 'Stop'}</span></Button>
           <div ref={languageMenuRef} className="rh-titlebar-language-picker">
             <button type="button" className="rh-titlebar-language-trigger" aria-label={`Language: ${selectedLanguage}${languageMode === 'auto' ? ' (Automatic)' : ''}`} title={`Language: ${selectedLanguage}${languageMode === 'auto' ? ' (Automatic)' : ''}`} aria-haspopup="menu" aria-expanded={languageMenuOpen} onClick={() => setLanguageMenuOpen((open) => !open)}>
@@ -463,6 +497,12 @@ export function WorkbenchShell(props: WorkbenchShellProps): React.JSX.Element {
           <button className="rh-window-control rh-window-control-close" aria-label="Close" title="Close" onClick={() => { if (typeof window.api?.windowClose === 'function') void window.api.windowClose(); }}><span className="rh-window-glyph rh-window-glyph-close" aria-hidden="true" /></button>
         </div>}
       </header>
+      {showFailure && <div className="rh-run-alert" role="alert">
+        <strong>{lastRuntimeId && catalogName(lastRuntimeId)}</strong>
+        <span title={notice ?? status.label}>{notice ?? status.label}</span>
+        {failedStage === 'runtime' && lastRuntimeId && <Button onClick={() => showCatalogEntry(lastRuntimeId)}>Find {catalogName(lastRuntimeId)}</Button>}
+        <Button onClick={() => openTool('console')}>Open Console</Button>
+      </div>}
       <div className="rh-workspace">
         <main className={`rh-main ${props.settingsViewActive ? 'is-settings' : ''}`}>
           <div ref={stageRef} className={`rh-workbench-stage is-${toolPosition}${toolsOpen ? ' has-tools' : ''}${toolMaximized ? ' is-tool-maximized' : ''}`} style={{ '--tool-size': `${Math.round(toolRatio * 100)}%` } as React.CSSProperties}>
@@ -545,8 +585,20 @@ export function WorkbenchShell(props: WorkbenchShellProps): React.JSX.Element {
                 <div className="rh-dock-tabs" role="tablist" aria-label="Tool windows">{drawerItems.map((item, index) => <button key={item.id} id={`tool-tab-${item.id}`} className={`rh-dock-tab ${toolsOpen && props.drawerTab === item.id ? 'is-active' : ''}`} role="tab" aria-label={item.id} title={item.label} aria-controls={`tool-panel-${item.id}`} aria-selected={toolsOpen && props.drawerTab === item.id} tabIndex={props.drawerTab === item.id ? 0 : -1} onKeyDown={(event) => {
                   const offset = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
                   const next = event.key === 'Home' ? drawerItems[0] : event.key === 'End' ? drawerItems.at(-1) : offset ? drawerItems[(index + offset + drawerItems.length) % drawerItems.length] : undefined;
-                  if (next) { event.preventDefault(); props.onSetDrawerTab(next.id); document.getElementById(`tool-tab-${next.id}`)?.focus(); }
-                }} onClick={() => selectTab(item.id)}><Icon name={item.id} /><span>{item.label}</span></button>)}</div>
+                  if (next) {
+                    event.preventDefault();
+                    props.onSetDrawerTab(next.id);
+                    requestAnimationFrame(() => document.getElementById(`tool-tab-${next.id}`)?.focus());
+                  }
+                }} onClick={() => selectTab(item.id)}>
+                  <Icon name={item.id} /><span>{item.label}</span>
+                  {item.id === 'console' && runFailure && <span className="rh-tool-error" title="Run failed">!</span>}
+                </button>)}</div>
+                <select className="rh-more-tools" aria-label="More tools" value="" onChange={(event) => openTool(event.target.value as DrawerTab)}>
+                  <option value="" disabled>More</option>
+                  {drawerItems.filter((item) => item.id !== props.drawerTab).map((item) =>
+                    <option key={item.id} value={item.id}>{item.label}{item.id === 'console' && runFailure ? ' · Run failed' : ''}</option>)}
+                </select>
                 <div className="rh-tool-strip-actions">
                   {toolsOpen && <Button aria-label={toolMaximized ? 'Restore tool panel' : 'Maximize tool panel'} title={toolMaximized ? 'Restore editor and tools' : 'Expand tool to workspace'} onClick={() => setToolMaximized(!toolMaximized)}><Icon name={toolMaximized ? 'restore' : 'expand'} size={14} /></Button>}
                   <Button aria-label={toolsOpen ? 'Collapse bottom dock' : 'Expand bottom dock'} title={toolsOpen ? 'Hide tools' : 'Show tools'} onClick={() => { props.onPatchSettings({ layout: { focusMode: false } }); props.onSetDrawerOpen(!toolsOpen); }}><Icon name={toolsOpen ? 'close' : 'chevron'} size={14} /></Button>
@@ -555,11 +607,14 @@ export function WorkbenchShell(props: WorkbenchShellProps): React.JSX.Element {
               <div className="rh-dock-body" ref={dockContentRef} hidden={!toolsOpen}>
                 {drawerItems.map((item) => <div key={item.id} id={`tool-panel-${item.id}`} role="tabpanel" aria-labelledby={`tool-tab-${item.id}`} hidden={props.drawerTab !== item.id} className={`rh-dock-content is-${item.id}`}>
                   {(visitedTools.has(item.id) || (toolsOpen && props.drawerTab === item.id)) && <>
-                    {item.id === 'console' && <ConsolePanel key={props.activeFileId ?? 'none'} fileId={props.activeFileId} />}
+                    {item.id === 'console' && <ConsolePanel key={props.activeFileId ?? 'none'} fileId={props.activeFileId} onManageRuntime={showCatalogEntry} onRevealLine={(line) => {
+                      setToolMaximized(false);
+                      requestAnimationFrame(() => editorScrollController.current.revealLine?.(line));
+                    }} />}
                     {item.id === 'inspector' && <InspectorPanel key={props.activeFileId ?? 'none'} fileId={props.activeFileId} />}
-                    {item.id === 'analysis' && <AnalysisPanel active={toolsOpen && props.drawerTab === 'analysis'} code={props.activeFile?.content ?? ''} selection={selection} lang={props.lang} onLoadDemo={props.onLoadAnalysisDemo} onManageEngines={() => props.onSetDrawerTab('runtimes')} />}
+                    {item.id === 'analysis' && <AnalysisPanel active={toolsOpen && props.drawerTab === 'analysis'} code={props.activeFile?.content ?? ''} selection={selection} lang={props.lang} onLoadDemo={props.onLoadAnalysisDemo} onManageEngines={showCatalogEntry} />}
                     {item.id === 'packages' && <PackagesPanel activeFile={props.activeFile} importController={packageImportController.current} />}
-                    {item.id === 'runtimes' && <RuntimesPanel />}
+                    {item.id === 'runtimes' && <RuntimesPanel target={catalogTarget} />}
                     {item.id === 'performance' && <PerformancePanel active={toolsOpen && props.drawerTab === 'performance'} activeFile={props.activeFile} selection={selection} />}
                   </>}
                 </div>)}
@@ -567,9 +622,9 @@ export function WorkbenchShell(props: WorkbenchShellProps): React.JSX.Element {
             </section>
           </div>
           {props.settings.layout.showStatusBar && !focusMode && <footer className="rh-statusbar">
-            <StatusIndicator status={statusKind} label={props.phase === 'idle' ? (props.lastExit ? `exit ${props.lastExit.code ?? '—'} · ${props.lastExit.durationMs}ms` : 'ready') : props.phase} />
+            <StatusIndicator {...status} />
             {props.status !== 'ready' && <span className="rh-status-message" role="status" title={props.status}>{props.status}</span>}
-            <button className="rh-status-action" onClick={() => { props.onSetDrawerTab('runtimes'); props.onSetDrawerOpen(true); }} aria-label="Open runtime selector">runtime {activeRuntimeLabel.toUpperCase()} {props.runtimeVersion ? `v${props.runtimeVersion}` : 'version —'}</button>
+            <button className="rh-status-action" onClick={() => openTool('runtimes')} aria-label="Open runtime selector">runtime {runtimeBadge}</button>
             <button className={`rh-status-action ${props.autoRun ? 'is-active' : ''}`} onClick={() => props.onSetAutoRun(!props.autoRun)} aria-pressed={props.autoRun}>auto-run {props.autoRun ? 'on' : 'off'}</button>
             <span className="rh-status-types">types {props.ataStatus === 'loading' ? <><BlockLoader /> loading</> : props.ataStatus === 'ready' ? 'ready' : 'offline'}</span>
             {props.settings.editor.vimMode && <span className="rh-status-vim" title="LazyVim mode">-- {vimMode.toUpperCase()} --</span>}

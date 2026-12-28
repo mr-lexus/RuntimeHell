@@ -27,6 +27,7 @@ import {
   BinaryRemoveRequestSchema,
   BinaryRemoveResponseSchema,
   BinariesListRequestSchema,
+  type BinariesListRequest,
   BinariesListResponseSchema,
   PkgListRequestSchema,
   PkgImportRequestSchema,
@@ -149,9 +150,9 @@ const api = {
     };
   },
   // --- runtimes panel (todo 12) --------------------------------------------
-  listBinaries: async (): Promise<BinariesListResponse> => {
+  listBinaries: async (request: BinariesListRequest = {}): Promise<BinariesListResponse> => {
     return BinariesListResponseSchema.parse(
-      await ipcRenderer.invoke(IPC.binariesList, BinariesListRequestSchema.parse({}))
+      await ipcRenderer.invoke(IPC.binariesList, BinariesListRequestSchema.parse(request))
     );
   },
   installRuntime: async (id: string, version: string): Promise<BinaryInstallResponse> => {

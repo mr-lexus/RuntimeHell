@@ -96,7 +96,7 @@ export const NvmInfoSchema = z
   .strict();
 export type NvmInfo = z.infer<typeof NvmInfoSchema>;
 
-export const BinariesListRequestSchema = z.object({}).strict();
+export const BinariesListRequestSchema = z.object({ localOnly: z.boolean().optional() }).strict();
 export type BinariesListRequest = z.infer<typeof BinariesListRequestSchema>;
 
 export const BinariesListResponseSchema = z

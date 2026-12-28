@@ -91,6 +91,25 @@ try {
     checks.push('indeterminate discovery, CSS motion, all OS/app motion combinations, deduplicated discovery');
   }
   await discovery.waitFor({ state: 'hidden', timeout: 40000 });
+  if (!real) {
+    await page.evaluate(() => {
+      window.__rh_editor.setValue('// before\nMath.sqrt(12345);');
+      window.__rh_editor.setSelection(2, 1, 2, 18);
+    });
+    await panel.getByRole('button', { name: 'Add selection' }).click();
+    const reference = panel.locator('.rh-perf-case-reference');
+    await reference.getByText('L2:1–L2:18').waitFor();
+    await page.evaluate(() => window.__rh_editor.setValue('// new\n// before\nMath.sqrt(12345);'));
+    await reference.getByText('L3:1–L3:18').waitFor();
+    await page.evaluate(() => window.__rh_editor.setValue('// removed'));
+    await reference.getByText('Link unavailable').waitFor();
+    assert.ok(await panel.getByRole('button', { name: 'Run comparison' }).isDisabled());
+    await panel.getByRole('button', { name: 'Use snapshot' }).click();
+    await reference.getByText('Snapshot').waitFor();
+    assert.equal(await panel.locator('.rh-perf-preview').innerText(), 'Math.sqrt(12345);');
+    await panel.getByRole('button', { name: 'Remove Case A' }).click();
+    checks.push('live selection follows inserted lines, deletion blocks execution until explicit snapshot recovery');
+  }
   await page.evaluate(() => window.__rh_editor.setValue('Math.sqrt(12345);'));
   for (let i = 0; i < (real ? 1 : 16); i++) await page.getByRole('button', { name: 'Add file', exact: true }).click();
 
@@ -150,6 +169,12 @@ try {
     await page.waitForTimeout(500);
     assert.equal(await panel.getByRole('progressbar').getAttribute('aria-valuenow'), '100');
     assert.equal(await panel.locator('.rh-progress-sweep').count(), 0, 'terminal status stops animating but stays visible');
+    await panel.getByText('Not enough data for a full comparison').waitFor();
+    await page.getByRole('button', { name: /^Runtimes ·/ }).click();
+    await page.getByRole('button', { name: 'Apply', exact: true }).click();
+    assert.equal(await panel.locator('.rh-perf-chart-row').count(), request.cases.length);
+    assert.equal(await panel.getByRole('button', { name: 'export JSON' }).isEnabled(), true);
+    checks.push('incomplete comparisons avoid ranking, unchanged runtime selection keeps chart and JSON');
     await capture('completed');
     await wheel(panel.locator('.rh-perf-chart'));
     await capture('results-scroll');
@@ -177,6 +202,21 @@ try {
     assert.equal(await panel.getByRole('progressbar').getAttribute('aria-valuenow'), '1');
     await panel.getByText('Fixture: runtime failed').waitFor();
     await capture('failed');
+    await page.setViewportSize({ width: 1040, height: 650 });
+    const separator = page.getByRole('separator', { name: 'Resize tool panel' });
+    await separator.focus();
+    for (let i = 0; i < 6; i++) await page.keyboard.press('ArrowRight');
+    await page.waitForFunction(() => document.querySelector('#tool-panel-performance').clientWidth <= 370);
+    const error = panel.locator('.rh-perf-error').first();
+    const label = await error.locator('strong').boundingBox();
+    const message = await error.locator('span').boundingBox();
+    assert.ok(label && message && (label.y + label.height <= message.y || label.x + label.width <= message.x));
+    assert.ok(await error.evaluate((element) => element.scrollWidth <= element.clientWidth + 1));
+    await capture('failed-narrow');
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await chooseLayout('Analyze');
+    await page.locator('.rh-dock-tab[aria-label="performance"]').click();
+    checks.push('runtime name and failure reason fit the narrow side dock without overlap');
     checks.push('stopping feedback, retained cancellation fraction, failures without fabricated 100%');
 
     await page.getByRole('button', { name: /^Runtimes ·/ }).click();

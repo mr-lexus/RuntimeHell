@@ -85,7 +85,7 @@ export function SettingsView({ settings, onPatch, onResetAppearance, onResetEdit
       { label: 'Ignore package install scripts', description: 'Recommended. Prevent dependencies from running installation scripts.', control: <Toggle label="Ignore package install scripts" checked={prefs.ignoreScripts} onChange={(ignoreScripts) => onPatch({ prefs: { ignoreScripts } })} /> }
     ],
     shortcuts: [
-      ...[['Search files and commands', primaryShortcut('Shift+P')], ['Run current file', primaryShortcut('Enter')], ['Save file', primaryShortcut('S')], ['New file', primaryShortcut('N')], ['Settings', primaryShortcut(',')], ['Toggle tool panel', primaryShortcut('J')], ['Focus mode', 'Shift+F11'], ['Switch file', 'Ctrl+Tab'], ['Format code', 'Shift+Alt+F'], ['LazyVim keymap reference', 'Space ?']].map(([label, key]) => ({ label: label!, control: <kbd>{key}</kbd> })),
+      ...[['Search files and commands', primaryShortcut('Shift+P')], ['Run current file', primaryShortcut('Enter')], ['Save file', primaryShortcut('S')], ['New file', primaryShortcut('N')], ['Reopen last closed tab', primaryShortcut('Shift+T')], ['Settings', primaryShortcut(',')], ['Toggle tool panel', primaryShortcut('J')], ['Focus mode', 'Shift+F11'], ['Switch file', 'Ctrl+Tab'], ['Format code', 'Shift+Alt+F'], ['LazyVim keymap reference', 'Space ?']].map(([label, key]) => ({ label: label!, control: <kbd>{key}</kbd> })),
       { label: 'Vim keyboard ownership', description: 'Ctrl+J, Ctrl+N and Ctrl+W remain available to Vim while modal editing is enabled. Use Space f n for a new file.', control: null }
     ]
   };

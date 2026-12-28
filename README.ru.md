@@ -103,7 +103,7 @@ GitHub Actions собирает приложение для Windows x64 (NSIS), 
 ### Требования (для запуска из исходников)
 
 - Node.js 24
-- pnpm 12.8.1 (см. `packageManager`)
+- pnpm 12.10.0 (см. `packageManager`)
 - Git
 
 ```sh

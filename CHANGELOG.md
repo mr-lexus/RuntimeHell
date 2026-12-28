@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.0-beta.4 - 2026-12-28
+
+- Show console messages in execution order and link them to the source. Hide inline values and disable line jumps when the code changes.
+- Keep the runtime and version that produced the output visible after switching runtimes. Show startup errors in focus mode and link directly to the missing runtime or analysis engine.
+- Find saved workspace files with F1 and reopen recently closed tabs with Ctrl+Shift+T or Cmd+Shift+T.
+- Track edits to Performance Lab selections. If a link breaks, let the user select the code again or explicitly use the saved snapshot.
+- Keep benchmark results and JSON when applying unchanged settings or renaming a sample. Flag inconclusive comparisons and surface measurement warnings.
+- Keep the active tool visible in narrow panels, move other tools into More and separate error messages from run identifiers.
+- Update the build toolchain to pnpm 12.10.0 to address GHSA-jg5c-8mvg-5wph.
+
 ## 0.1.0-beta.3 - 2026-12-20
 
 - Keep auto-run and editor markers on the source tab. Running manually cancels a queued auto-run.

@@ -1,7 +1,7 @@
 {
   "name": "runtimehell",
   "private": true,
-  "version": "0.1.0-beta.3",
+  "version": "0.1.0-beta.4",
   "description": "RuntimeHell - multi-runtime JS/TS playground with engine internals analysis",
   "author": "RuntimeHell contributors",
   "repository": {
@@ -9,7 +9,7 @@
     "url": "https://github.com/mr-lexus/RuntimeHell.git"
   },
   "homepage": "https://github.com/mr-lexus/RuntimeHell",
-  "packageManager": "pnpm@12.8.1",
+  "packageManager": "pnpm@12.10.0",
   "main": "out/main/index.js",
   "scripts": {
     "brand:icons": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/generate-brand-assets.ps1",

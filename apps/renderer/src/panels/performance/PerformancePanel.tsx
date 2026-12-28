@@ -1,12 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import type { PerformanceCase, PerformanceCaseResult, PerformanceRunResult } from '@rh/protocol';
+import type { PerformanceCase, PerformanceCaseResult, PerformanceRunResult, PerformanceStartRequest } from '@rh/protocol';
 import type { SelectionInfo } from '../../editor/selection-service';
 import { Button, EmptyState, InstrumentFrame } from '../../ui/primitives';
 import { PerformanceStatus } from './PerformanceStatus';
 import { PerformanceControls } from './PerformanceControls';
-import { usePerformance } from '../../state/performance';
-import { useUi } from '../../state/ui';
+import { measurementChanged, usePerformance } from '../../state/performance';
 
 interface ActiveFileLike { id?: string; relPath: string; content: string; language: string }
 interface PerformancePanelProps { activeFile: ActiveFileLike | null; selection: SelectionInfo | null }
@@ -42,8 +41,8 @@ function makeCase(activeFile: ActiveFileLike, selection: SelectionInfo | null, i
   };
 }
 
-function exportJson(results: readonly PerformanceRunResult[], cases: readonly PerformanceCase[]): void {
-  const payload = JSON.stringify({ exportedAt: new Date().toISOString(), cases, results }, null, 2);
+function exportJson(results: readonly PerformanceRunResult[], measured: PerformanceStartRequest): void {
+  const payload = JSON.stringify({ exportedAt: new Date().toISOString(), ...measured, results }, null, 2);
   const url = URL.createObjectURL(new Blob([payload], { type: 'application/json' }));
   const anchor = document.createElement('a');
   anchor.href = url; anchor.download = `runtimehell-performance-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
@@ -65,26 +64,21 @@ function percentDelta(value: number | null): string {
 
 
 function PerformanceChart({ results, cases }: { results: readonly PerformanceRunResult[]; cases: readonly PerformanceCase[] }): React.JSX.Element | null {
-  const rows = results.flatMap((group) => cases.map((item, index) => {
-    const result = caseResult(group, item.id);
-    return result === undefined ? null : { group, item, result, index };
-  })).filter((item): item is { group: PerformanceRunResult; item: PerformanceCase; result: PerformanceCaseResult; index: number } => item !== null);
-  const max = Math.max(...rows.map((row) => row.result.metrics.medianNsPerOp), 0);
-  if (rows.length === 0 || max <= 0) return null;
+  const max = Math.max(...results.flatMap((group) => group.results.map((item) => item.metrics.medianNsPerOp)), 0);
   return <section className="rh-perf-chart" aria-label="Median benchmark chart">
-    <div className="rh-perf-chart-head"><strong>MEDIAN TIME / OPERATION</strong><span>shorter bars are faster</span></div>
-    <div className="rh-perf-chart-legend">{cases.map((item, index) => <span key={item.id}><i className={`is-case-${index % 2}`} />{item.label}</span>)}</div>
-    <div className="rh-perf-chart-rows">
-      {rows.map((row) => {
-        const value = row.result.metrics.medianNsPerOp;
-        const width = Math.max(2, Math.min(100, (value / max) * 100));
-        return <div className="rh-perf-chart-row" key={`${row.group.groupId}:${row.item.id}`}>
-          <span className="rh-perf-chart-label" title={`${groupLabel(row.group)} · ${row.item.label}`}>{groupLabel(row.group)} · {row.item.label}</span>
-          <div className="rh-perf-chart-track"><div className="rh-perf-chart-grow"><span className={`is-case-${row.index % 2}`} style={{ transform: `scaleX(${width / 100})` }} /></div></div>
+    <div className="rh-perf-chart-head"><strong>Median time per operation</strong><span>{cases.length > 1 ? 'A is the baseline in each group' : 'Shorter bars indicate lower medians'}</span></div>
+    {results.map((group) => <div className="rh-perf-chart-rows" key={group.groupId}>
+      <strong>{groupLabel(group)}</strong>
+      {cases.map((item, index) => {
+        const value = caseResult(group, item.id)?.metrics.medianNsPerOp;
+        if (value === undefined) return null;
+        return <div className="rh-perf-chart-row" key={item.id}>
+          <span className="rh-perf-chart-label" title={item.label}>{caseLetter(index)} · {item.label}</span>
+          <div className="rh-perf-chart-track"><div className="rh-perf-chart-grow"><span className={`is-case-${index % 2}`} style={{ transform: `scaleX(${max > 0 ? value / max : 0})` }} /></div></div>
           <strong>{formatNs(value)}</strong>
         </div>;
       })}
-    </div>
+    </div>)}
   </section>;
 }
 
@@ -92,29 +86,31 @@ export function PerformancePanel({ activeFile, selection, active = true }: Perfo
   // Progress samples should update only the small status readout, not every
   // code card and result cell. These slices change at user/group boundaries.
   const state = usePerformance(useShallow(({
-    cases, runTargets, results, running, outcome, finishedAt, catalog, loadingCatalog, errors, totalGroups,
-    addCase, renameCase, setCaseMode, duplicateCase, removeCase, clearResults, refreshCatalog
+    cases, runTargets, measurement, measured, results, running, outcome, finishedAt, catalog, loadingCatalog, errors, errorLabels,
+    addCase, replaceSource, renameCase, setCaseMode, duplicateCase, removeCase, clearResults, refreshCatalog
   }) => ({
-    cases, runTargets, results, running, outcome, finishedAt, catalog, loadingCatalog, errors, totalGroups,
-    addCase, renameCase, setCaseMode, duplicateCase, removeCase, clearResults, refreshCatalog
+    cases, runTargets, measurement, measured, results, running, outcome, finishedAt, catalog, loadingCatalog, errors, errorLabels,
+    addCase, replaceSource, renameCase, setCaseMode, duplicateCase, removeCase, clearResults, refreshCatalog
   })));
-  const files = useUi((current) => current.files);
+  const scroll = useRef<HTMLDivElement>(null);
   const [baselineGroupId, setBaselineGroupId] = useState<string>('');
   const [compactView, setCompactView] = useState<'cases' | 'results'>('cases');
   useEffect(() => { if (active) void usePerformance.getState().refreshCatalog(); }, [active]);
   useEffect(() => { if (state.running || state.outcome) setCompactView('results'); }, [state.running, state.outcome, state.finishedAt]);
+  useEffect(() => { if (scroll.current) scroll.current.scrollTop = 0; }, [compactView, state.running, state.finishedAt]);
   useEffect(() => {
     if (!state.results.some((item) => item.groupId === baselineGroupId)) setBaselineGroupId(state.results[0]?.groupId ?? '');
   }, [baselineGroupId, state.results]);
 
   const sourceText = (selection?.text ?? activeFile?.content ?? '').trim();
   const canCapture = activeFile !== null && Boolean(sourceText) && !state.running;
-  const canAdd = canCapture;
+  const runCount = state.runTargets.reduce((count, item) => count + item.profiles.length, 0);
+  const blocked = state.cases.some((item) => !item.body && (item.sourceMode === 'selection' || state.results.length > 0));
+  const measured = state.measured;
+  const stale = state.results.length > 0 && measurementChanged(state);
+  const resultCases = !stale ? state.cases : measured?.cases ?? state.cases;
   const baselineGroup = state.results.find((item) => item.groupId === baselineGroupId) ?? state.results[0];
-  const baselineCase = state.cases[0];
-  const fastest = useMemo(() => state.results.flatMap((group) => group.results.map((result) => ({ group, result }))).filter((item) => item.result.metrics.medianNsPerOp > 0).sort((a, b) => a.result.metrics.medianNsPerOp - b.result.metrics.medianNsPerOp)[0], [state.results]);
-  const slowest = useMemo(() => state.results.flatMap((group) => group.results.map((result) => ({ group, result }))).filter((item) => item.result.metrics.medianNsPerOp > 0).sort((a, b) => b.result.metrics.medianNsPerOp - a.result.metrics.medianNsPerOp)[0], [state.results]);
-  const spread = fastest && slowest ? ((slowest.result.metrics.medianNsPerOp / fastest.result.metrics.medianNsPerOp) - 1) * 100 : null;
+  const baselineCase = resultCases[0];
 
   const addCase = (): void => {
     if (!activeFile) return;
@@ -123,6 +119,7 @@ export function PerformancePanel({ activeFile, selection, active = true }: Perfo
   };
 
   return <div className={`rh-perf is-${compactView}`}>
+    <div className="rh-perf-scroll" ref={scroll} tabIndex={0} role="region" aria-label={compactView === 'cases' ? 'Performance code samples' : 'Performance results'}>
     <div className="rh-perf-toolbar">
     <div className="rh-perf-view-switch" role="group" aria-label="Performance sections">
       <button type="button" aria-pressed={compactView === 'cases'} className={compactView === 'cases' ? 'is-active' : ''} onClick={() => setCompactView('cases')}>
@@ -132,19 +129,28 @@ export function PerformancePanel({ activeFile, selection, active = true }: Perfo
         Results <span>{state.running ? 'running' : state.results.length}</span>
       </button>
     </div>
-    <PerformanceControls files={files} />
+    <PerformanceControls blocked={blocked} />
     </div>
+    {blocked && compactView === 'results' && <div className="rh-perf-notice" role="alert">A sample has no source. <Button onClick={() => setCompactView('cases')}>Fix code samples</Button></div>}
+    {stale && <div className="rh-perf-notice" role="status">Code or settings changed. Results and JSON show the previous run.</div>}
     <PerformanceStatus active={active} />
-    <div className="rh-perf-scroll" key={compactView} tabIndex={0} role="region" aria-label={compactView === 'cases' ? 'Performance code samples' : 'Performance results'}>
+    {compactView === 'results' && Object.entries(state.errors).map(([key, message]) => {
+      const label = state.errorLabels[key];
+      return <div className="rh-perf-error" role="alert" key={key}>
+        <strong>{label ?? key}</strong><span>{message}</span>
+        {label && <details><summary>Run ID</summary><code>{key}</code></details>}
+      </div>;
+    })}
     <InstrumentFrame className="rh-perf-cases-frame" index="PERF" title="CASES" showHeader={false} state={state.running ? 'focused' : 'active'}>
       <div className="rh-perf-builder">
         <section className="rh-perf-section">
-         <div className="rh-perf-section-title"><span>{state.cases.length} samples × {state.runTargets.reduce((count, item) => count + item.profiles.length, 0)} runs</span><span className="rh-perf-section-actions"><Button onClick={addCase} disabled={!canAdd}>{selection ? 'Add selection' : 'Add file'}</Button></span></div>
+         <div className="rh-perf-section-title"><span>{state.cases.length} {state.cases.length === 1 ? 'sample' : 'samples'} × {runCount} {runCount === 1 ? 'run' : 'runs'}</span><span className="rh-perf-section-actions"><Button onClick={addCase} disabled={!canCapture}>{selection ? 'Add selection' : 'Add file'}</Button></span></div>
           {state.cases.length === 0 && <EmptyState title="Compare code, not guesses" detail="1. Add a file or selection. 2. Choose runtimes. 3. Run comparison. Linked samples use your latest edits." />}
           {state.cases.length > 0 && <p className="rh-perf-guidance">Linked samples use the latest editor content when you run. Every runtime/profile measures every sample.</p>}
           <div className="rh-perf-cases">
             {state.cases.map((item, index) => {
-              const linkedFile = item.sourceRef === undefined ? undefined : files.find((file) => (item.sourceRef?.fileId !== undefined && file.id === item.sourceRef.fileId) || file.relPath === item.sourceRef?.relPath);
+              const invalid = !item.body.trim();
+              const preview = (item.body || item.sourceSnapshot || '').slice(0, 240).split(/\r?\n/).slice(0, 3).join('\n');
               return <article className={`rh-perf-case ${item.body.trim() ? '' : 'is-invalid'}`} key={item.id}>
               <div className="rh-perf-case-head">
                 <span className="rh-perf-case-index">{caseLetter(index)}</span>
@@ -155,12 +161,20 @@ export function PerformancePanel({ activeFile, selection, active = true }: Perfo
                 <Button className="rh-perf-icon-button" aria-label={`Clone ${item.label}`} title="Clone case" onClick={() => state.duplicateCase(item.id)} disabled={state.running}>⧉</Button>
                 <Button className="rh-perf-icon-button" aria-label={`Remove ${item.label}`} title="Remove case" onClick={() => state.removeCase(item.id)} disabled={state.running}>×</Button>
               </div>
-              {item.sourceRef ? <div className="rh-perf-case-reference" title={item.sourceRef.relPath}>
-                <span>{item.sourceMode === 'selection' ? `selection · ${linkedFile ? 'live' : 'snapshot'}` : `file · ${linkedFile ? 'live' : 'snapshot'}`}</span>
-                <code>{item.sourceRef.relPath}</code>
-                {item.sourceMode === 'selection' && <small>L{item.sourceRef.startLine}:{item.sourceRef.startCol}–L{item.sourceRef.endLine}:{item.sourceRef.endCol}</small>}
-              </div> : <div className="rh-perf-case-reference is-missing"><span>source</span><code>link unavailable</code></div>}
-              {!item.body.trim() && <small className="rh-perf-case-warning">Case code cannot be empty.</small>}
+              <div className="rh-perf-case-reference" title={item.sourceLabel}>
+                <span>{invalid ? 'Link unavailable' : item.sourceRef ? `${item.sourceMode} · live` : 'Snapshot'}</span>
+                <code>{item.sourceLabel}</code>
+                {!invalid && item.sourceMode === 'selection' && item.sourceRef && <small>L{item.sourceRef.startLine}:{item.sourceRef.startCol}–L{item.sourceRef.endLine}:{item.sourceRef.endCol}</small>}
+              </div>
+              {invalid && <div className="rh-perf-case-warning" role="alert">
+                <span>Select code again in the editor or use the saved copy below.</span>
+                <Button disabled={!canCapture || !selection} onClick={() => {
+                  const replacement = activeFile && selection && makeCase(activeFile, selection, index);
+                  if (replacement) state.replaceSource(item.id, replacement);
+                }}>Link selection</Button>
+                {item.sourceSnapshot && <Button disabled={state.running} onClick={() => state.replaceSource(item.id, 'snapshot')}>Use snapshot</Button>}
+              </div>}
+              <pre className="rh-perf-preview">{preview}{preview.length < (item.body || item.sourceSnapshot || '').length && '…'}</pre>
             </article>;
             })}
           </div>
@@ -172,35 +186,29 @@ export function PerformancePanel({ activeFile, selection, active = true }: Perfo
     </InstrumentFrame>
 
     <InstrumentFrame className="rh-perf-results-frame" index="RUN" title="COMPARISON" state={Object.keys(state.errors).length ? 'error' : state.running ? 'focused' : 'idle'} actions={<>
-      {state.results.length > 0 && <Button onClick={() => exportJson(state.results, state.cases)} disabled={state.running}>export JSON</Button>}
+      {state.results.length > 0 && measured && <Button onClick={() => exportJson(state.results, measured)} disabled={state.running}>export JSON</Button>}
       {(state.outcome || state.results.length > 0 || Object.keys(state.errors).length > 0) && <Button onClick={state.clearResults} disabled={state.running}>clear results</Button>}
     </>}>
-      {Object.entries(state.errors).map(([key, message]) => <div className="rh-perf-error" key={key}><strong>{key}</strong><span>{message}</span></div>)}
       {state.results.length === 0 && Object.keys(state.errors).length === 0 && <div className="rh-perf-muted">{state.running ? 'Results appear as each runtime/profile finishes. You can stop at any time and keep completed measurements.' : 'No measurements yet. Add code samples, choose runtimes and run a comparison.'}</div>}
       {state.results.length > 0 && <div className="rh-perf-results-scroll">
-        <div className="rh-perf-insights" aria-label="Performance summary">
-          <div><small>FASTEST CELL</small><strong>{fastest ? formatNs(fastest.result.metrics.medianNsPerOp) : '—'}</strong><span>{fastest ? `${groupLabel(fastest.group)} · ${fastest.result.label}` : 'Run an experiment first'}</span></div>
-          <div><small>SPREAD</small><strong>{spread === null ? '—' : percentDelta(spread)}</strong><span>{slowest && fastest ? `${formatNs(slowest.result.metrics.medianNsPerOp)} slowest → ${formatNs(fastest.result.metrics.medianNsPerOp)} fastest` : 'Across completed cells'}</span></div>
-          <div><small>COMPLETED</small><strong>{state.results.length}/{state.totalGroups || state.results.length}</strong><span>{state.cases.length > 1 ? `${state.cases.length} cases · compared with ${baselineCase?.label ?? 'Code A'}` : 'runtime/profile comparison'}</span></div>
-        </div>
-        <PerformanceChart results={state.results} cases={state.cases} />
+        <PerformanceChart results={state.results} cases={resultCases} />
         <div className="rh-perf-compare-controls">
           <strong>COMPARE</strong>
-           <span>{state.cases.length > 1 ? `${state.cases.length} cases · each vs ${baselineCase?.label ?? 'Code A'}` : 'same code across runtimes / profiles'}</span>
-          {state.cases.length === 1 && <label>baseline runtime<select value={baselineGroup?.groupId ?? ''} onChange={(event) => setBaselineGroupId(event.target.value)}>{state.results.map((group) => <option value={group.groupId} key={group.groupId}>{groupLabel(group)}</option>)}</select></label>}
+           <span>{resultCases.length > 1 ? `${resultCases.length} samples · paired changes vs A · ${baselineCase?.label}` : 'same code across runtimes / profiles'}</span>
+          {resultCases.length === 1 && <label>baseline runtime<select value={baselineGroup?.groupId ?? ''} onChange={(event) => setBaselineGroupId(event.target.value)}>{state.results.map((group) => <option value={group.groupId} key={group.groupId}>{groupLabel(group)}</option>)}</select></label>}
           <span>Negative delta is faster; positive delta is slower.</span>
         </div>
-        <div className="rh-perf-matrix-wrap"><table className="rh-perf-matrix" style={{ minWidth: (state.cases.length + 1) * 164 }}>
-           <thead><tr><th>runtime / profile</th>{state.cases.map((item, index) => <th key={item.id}>{item.label}<small>{index > 0 ? `delta vs ${baselineCase?.label ?? 'Code A'}` : 'median time / operation'}</small></th>)}</tr></thead>
-          <tbody>{state.results.map((group) => <tr key={group.groupId} className={state.cases.length === 1 && group.groupId === baselineGroup?.groupId ? 'is-baseline-row' : ''}>
+        <div className="rh-perf-matrix-wrap"><table className="rh-perf-matrix" style={{ minWidth: (resultCases.length + 1) * 164 }}>
+           <thead><tr><th>runtime / profile</th>{resultCases.map((item, index) => <th key={item.id}>{caseLetter(index)} · {item.label}<small>{index > 0 ? 'delta vs A' : 'median time / operation'}</small></th>)}</tr></thead>
+          <tbody>{state.results.map((group) => <tr key={group.groupId} className={resultCases.length === 1 && group.groupId === baselineGroup?.groupId ? 'is-baseline-row' : ''}>
             <th><strong>{group.environment.runtimeId} {group.environment.runtimeVersion}</strong><span>{group.profile.label ?? group.profile.id}</span><small>{group.environment.engineId} {group.environment.engineVersion ?? '—'} · GC {group.environment.gcMode}</small></th>
-            {state.cases.map((item, index) => {
+            {resultCases.map((item, index) => {
               const result = caseResult(group, item.id);
-              const baseline = state.cases.length > 1 ? caseResult(group, baselineCase?.id ?? '') : caseResult(baselineGroup ?? group, item.id);
-              const isBaseline = state.cases.length > 1 ? index === 0 : group.groupId === baselineGroup?.groupId;
-              const delta = result && baseline && baseline.metrics.medianNsPerOp > 0 && !isBaseline ? ((result.metrics.medianNsPerOp / baseline.metrics.medianNsPerOp) - 1) * 100 : null;
-              const paired = state.cases.length > 1 && index > 0 ? group.comparisons.find((candidate) => candidate.candidateCaseId === item.id) : undefined;
-              return <td key={item.id} className={isBaseline ? 'is-baseline' : delta !== null && delta < 0 ? 'is-faster' : delta !== null && delta > 0 ? 'is-slower' : ''}>
+              const baseline = resultCases.length > 1 ? caseResult(group, baselineCase?.id ?? '') : caseResult(baselineGroup ?? group, item.id);
+              const isBaseline = resultCases.length > 1 ? index === 0 : group.groupId === baselineGroup?.groupId;
+              const paired = group.comparisons.find((candidate) => candidate.candidateCaseId === item.id);
+              const delta = paired?.percentChange ?? (result && baseline && baseline.metrics.medianNsPerOp > 0 && !isBaseline ? ((result.metrics.medianNsPerOp / baseline.metrics.medianNsPerOp) - 1) * 100 : null);
+              return <td key={item.id} className={isBaseline ? 'is-baseline' : paired?.significance === 'candidate-faster' ? 'is-faster' : paired?.significance === 'baseline-faster' ? 'is-slower' : ''}>
                 {result ? <><strong>{formatNs(result.metrics.medianNsPerOp)}</strong><span>{result.metrics.throughput.toFixed(0)} ops/s</span>{isBaseline ? <small>baseline</small> : delta !== null && <small>{percentDelta(delta)}{paired ? ` · ${paired.significance.replaceAll('-', ' ')}` : ' · median ratio'}</small>}{result.warnings.map((warning) => <small className="is-warning" title={warning.code} key={warning.code}>⚠ {warning.message}</small>)}</> : '—'}
               </td>;
             })}

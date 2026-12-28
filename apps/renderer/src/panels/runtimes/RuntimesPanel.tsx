@@ -1,10 +1,9 @@
-import { useEffect, useState } from 'react';
-import type { RuntimeId } from '@rh/protocol';
-import { useRuntimes, type RuntimeDetection } from '../../state/runtimes';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { runtimeMissing, useRuntimes, RUNTIME_IDS, type RuntimeDetection } from '../../state/runtimes';
 import { useRun } from '../../state/run';
 import { usePackages } from '../../state/packages';
 import { BarLoader, BlockLoader } from '../../ui/primitives';
-import type { RuntimeCatalogEntry } from './runtime-catalog';
+import { catalogName, type RuntimeCatalogEntry } from './runtime-catalog';
 import { localExecutablePlaceholder } from '../../platform-ui';
 
 const MONO = "'JetBrainsMono Nerd Font Mono', 'Cascadia Mono', Consolas, monospace";
@@ -899,27 +898,28 @@ function EngineCard({
 
 /* ── panel ─────────────────────────────────────────────────────────────── */
 
-/** Run-capable runtimes offered in the "Default runtime" selector. */
-const DEFAULT_RUNTIMES: readonly { id: RuntimeId; name: string }[] = [
-  { id: 'node', name: 'Node.js' },
-  { id: 'deno', name: 'Deno' },
-  { id: 'bun', name: 'Bun' },
-  { id: 'browser', name: 'Browser V8' }
-];
-
 /**
  * Runtimes panel: a catalog of every known JS runtime and engine. Node, Deno,
  * and Bun are installable runtimes with the full system/nvm/managed/available
  * surface. Supported analysis engines use the same managed install/remove
  * surface so versions can be kept side by side.
  */
-export function RuntimesPanel(): React.JSX.Element {
+export function RuntimesPanel({ target }: { target?: { id: string } }): React.JSX.Element {
   const state = useRuntimes();
-  const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState<{ query: string; exactId?: string }>({ query: '' });
+  const search = useRef<HTMLInputElement>(null);
 
   // Collapse state persists across reloads. Default: installable runtimes
   // (node/deno/bun and supported engines) expanded, other cards collapsed.
   const [collapsedMap, setCollapsedMap] = useState<Record<string, boolean>>(loadCollapsed);
+
+  // A shortcut targets one card. Typing in the search box restores normal full-text search.
+  useLayoutEffect(() => {
+    if (!target) return;
+    setFilter({ query: catalogName(target.id), exactId: target.id });
+    setCollapsedMap((previous) => ({ ...previous, [target.id]: false }));
+    search.current?.closest('.rh-dock-content')?.scrollTo(0, 0);
+  }, [target]);
 
   const isCollapsed = (entry: RuntimeCatalogEntry): boolean =>
     collapsedMap[entry.id] ?? !entry.installable;
@@ -941,8 +941,9 @@ export function RuntimesPanel(): React.JSX.Element {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const needle = query.trim().toLowerCase();
-  const catalog = state.catalog.filter((entry) => `${entry.name} ${entry.id} ${entry.engine} ${entry.description} ${entry.category}`.toLowerCase().includes(needle));
+  const needle = filter.query.trim().toLowerCase();
+  const catalog = state.catalog.filter((entry) => filter.exactId ? entry.id === filter.exactId :
+    `${entry.name} ${entry.id} ${entry.engine} ${entry.description} ${entry.category}`.toLowerCase().includes(needle));
   const runtimes = catalog.filter((e) => e.category === 'runtime');
   const engines = catalog.filter((e) => e.category === 'engine');
   const polyfills = catalog.filter((e) => e.category === 'polyfill');
@@ -953,7 +954,10 @@ export function RuntimesPanel(): React.JSX.Element {
 
   return (
     <div style={{ fontSize: 12, color: 'var(--text)', paddingBottom: 8 }}>
-      <div className="rh-runtime-search"><input className="rh-panel-input" type="search" value={query} onChange={(event) => setQuery(event.target.value)} aria-label="Search runtimes and engines" placeholder="Search runtimes, engines and polyfills…" /><span>{catalog.length} available</span></div>
+      <div className="rh-runtime-search">
+        <input ref={search} className="rh-panel-input" type="search" value={filter.query} onChange={(event) => setFilter({ query: event.target.value })} aria-label="Search runtimes and engines" placeholder="Search runtimes, engines and polyfills…" />
+        {filter.exactId ? <button className="rh-button" onClick={() => setFilter({ query: '' })}>Show all</button> : <span>{catalog.length} available</span>}
+      </div>
       {catalog.length === 0 && <p className="rh-empty-hint">No matches. Try a name such as Node, V8 or Bun.</p>}
       {state.notice !== null && (
         <div role="alert" style={{ color: 'var(--err)', marginBottom: 6, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
@@ -963,7 +967,7 @@ export function RuntimesPanel(): React.JSX.Element {
       {state.loading && <div className="rh-loading-state"><BlockLoader label="loading runtime catalog" /></div>}
 
       {/* Default runtime: which runtime executes code (Ctrl+Enter / auto-run). */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 4 }}>
+      {!filter.exactId && <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 4 }}>
         <span
           style={{
             fontSize: 11,
@@ -975,26 +979,30 @@ export function RuntimesPanel(): React.JSX.Element {
         >
           <RuntimeIcon glyph={ICONS.play} /> Default runtime
         </span>
-        {DEFAULT_RUNTIMES.map((r) => {
-          const active = state.activeRuntime === r.id;
-          const version = state.systemRuntimes[r.id]?.version;
+        {RUNTIME_IDS.map((id) => {
+          const active = state.activeRuntime === id;
+          const name = catalogName(id);
+          const missing = runtimeMissing(state, id);
+          const selected = state.selected[id];
+          const activeNvm = id === 'node' && !selected ? state.nvm?.versions.find((item) => item.active) : undefined;
+          const version = selected && selected !== 'system' ? selected.replace(/^nvm:/, '') : activeNvm?.version ?? state.systemRuntimes[id]?.version;
           return (
             <button
-              key={r.id}
+              key={id}
               type="button"
               aria-pressed={active}
-              title={`run code with ${r.name}`}
+              title={`run code with ${name}`}
               style={active ? DEFAULT_CHIP_ACTIVE : DEFAULT_CHIP}
-              onClick={() => state.setActiveRuntime(r.id)}
+              onClick={() => state.setActiveRuntime(id)}
             >
-              {r.name}
-              {version !== undefined && (
+              {name}
+              {missing ? <span style={{ color: 'var(--warn)' }}>Not detected</span> : version !== undefined && (
                 <span style={{ color: active ? undefined : 'var(--text-faint)', fontSize: 10 }}>v{version}</span>
               )}
             </button>
           );
         })}
-      </div>
+      </div>}
 
       <div style={STACK}>
         {installable.map((e) => (

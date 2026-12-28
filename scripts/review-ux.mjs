@@ -65,6 +65,14 @@ try {
     assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Settings');
     checks.push('settings search, modal focus containment, return focus, shortcut isolation');
 
+    await command('Open analysis');
+    await page.getByRole('button', { name: 'Find V8', exact: true }).click();
+    await page.locator('.rh-dock-tab[aria-label="runtimes"][aria-selected="true"]').waitFor();
+    await page.getByRole('textbox', { name: 'V8 version', exact: true }).waitFor();
+    assert.equal(await page.getByRole('searchbox', { name: 'Search runtimes and engines' }).inputValue(), 'V8');
+    assert.equal(await page.evaluate(async () => (await window.api.listBinaries({ localOnly: true })).installed.length), 0);
+    checks.push('missing V8 opens its filtered runtime catalog without installation');
+
     // A real editor edit must survive all workspace presentation changes.
     await page.evaluate(() => {
       window.__rh_ux_editor = window.__rh_editor;
@@ -113,8 +121,22 @@ try {
     await saved('toolPosition', 'right');
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     await page.screenshot({ path: join(output, 'narrow.png') });
+    await page.setViewportSize({ width: 1040, height: 750 });
+    await page.locator('.rh-workbench-stage.is-right.has-tools').waitFor();
+    await page.getByRole('combobox', { name: 'More tools' }).selectOption('performance');
+    await saved('drawerTab', 'performance');
+    await page.waitForFunction(() => {
+      const label = document.querySelector('.rh-dock-tab[aria-label="performance"][aria-selected="true"] span');
+      if (label?.textContent !== 'Performance' || !label.clientWidth || label.scrollWidth > label.clientWidth) return false;
+      const strip = label.closest('.rh-dock-tabs').getBoundingClientRect();
+      const rect = label.getBoundingClientRect();
+      return rect.left >= strip.left - 1 && rect.right <= strip.right + 1;
+    });
+    checks.push('More tools selects Performance and reveals its full tab label in the narrow side dock');
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.locator('.rh-workbench-stage.is-right.has-tools').waitFor();
+    await command('Open analysis');
+    await saved('drawerTab', 'analysis');
     checks.push('narrow-window fallback preserves preferred docking');
 
     await page.keyboard.press('F1');
@@ -137,7 +159,8 @@ try {
     checks.push('command search, empty search, measurement options and layout restored after reload');
 
     await chooseLayout('Code');
-    await page.evaluate(() => window.__rh_editor.setValue("console.log('UX smoke', 42);"));
+    // B is defined above A, but executed after it.
+    await page.evaluate(() => window.__rh_editor.setValue("function emitB() { console.log('B'); }\nconsole.log('A');\nemitB();\nconsole.log('UX smoke', 42);"));
     await page.getByRole('button', { name: /^Run source/ }).click();
     await page.locator('.rh-dock-tab[aria-label="console"][aria-selected="true"]').waitFor();
     await page.locator('#tool-panel-console').getByText(/UX smoke/).first().waitFor({ timeout: 30000 }).catch(async (error) => {
@@ -147,6 +170,40 @@ try {
     });
     await page.screenshot({ path: join(output, 'run.png') });
     checks.push('manual execution reveals console and displays real Node output');
+
+    await page.locator('.rh-statusbar .rh-status').filter({ hasText: /exit 0\b/ }).waitFor();
+    const consoleOutput = page.locator('.rh-console-output');
+    const text = await consoleOutput.innerText();
+    assert.ok(text.includes('A') && text.indexOf('A') < text.indexOf('B'), 'console preserves execution order across source lines');
+    const runtimeBadge = page.getByRole('button', { name: 'Open runtime selector' });
+    const nodeVersion = (await runtimeBadge.innerText()).match(/NODE v(\d+\.\d+\.\d+)/i)?.[1];
+    assert.ok(nodeVersion, 'the completed Node run reports its version');
+    await page.getByRole('combobox', { name: 'Run with runtime' }).selectOption('browser');
+    await runtimeBadge.filter({ hasText: /Chromium/i }).waitFor();
+    assert.ok(!(await runtimeBadge.innerText()).includes(nodeVersion), 'Chromium must not inherit the Node version');
+    await page.locator('.rh-console-origin').filter({ hasText: /Node\.js/i }).waitFor();
+    assert.match(await consoleOutput.innerText(), /UX smoke/);
+    checks.push('console chronology and Node.js output origin after switching to Chromium without running again');
+
+    await consoleOutput.getByTitle('Go to line 2', { exact: true }).first().click();
+    await page.waitForFunction(() => window.__rh_monaco.editor.getEditors()[0]?.getPosition()?.lineNumber === 2);
+    await page.evaluate(() => window.__rh_editor.setValue('const broken = ;'));
+    await page.locator('#tool-panel-console').getByText(/Code changed/).waitFor();
+    assert.equal(await consoleOutput.getByTitle(/^Go to line/).count(), 0);
+    assert.match(await consoleOutput.innerText(), /UX smoke/);
+    await page.keyboard.press('Shift+F11');
+    await page.getByRole('button', { name: /^Run source/ }).click();
+    await page.locator('.rh-run-alert:visible').filter({ hasText: /Build failed/ }).waitFor();
+    await page.screenshot({ path: join(output, 'focus-error.png') });
+    await page.getByRole('button', { name: 'Open Console' }).click();
+    await page.locator('.rh-statusbar .rh-status').filter({ hasText: /Run failed/ }).waitFor();
+    assert.doesNotMatch(await consoleOutput.innerText(), /No output yet/);
+    await page.evaluate(() => window.__rh_editor.setValue("console.log('retry ok');"));
+    await page.getByRole('button', { name: /^Run source/ }).click();
+    await consoleOutput.getByText(/retry ok/).first().waitFor();
+    await page.locator('.rh-statusbar .rh-status').filter({ hasText: /exit 0\b/ }).waitFor();
+    assert.equal(await page.locator('.rh-run-alert:visible').count(), 0);
+    checks.push('line jump, stale output guard, focus mode build error, Console recovery and successful Chromium retry');
 
     await command('Use light theme');
     await page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
@@ -162,6 +219,8 @@ try {
     await page.setViewportSize({ width: 1440, height: 900 });
     const beforeNew = await page.locator('.rh-tab[data-file-id]').count();
     await page.keyboard.press('Control+n');
+    // The editor reserves the filename on disk before displaying the tab.
+    await page.locator('.rh-tab[data-file-id]').nth(beforeNew).waitFor();
     assert.equal(await page.locator('.rh-tab[data-file-id]').count(), beforeNew + 1);
     await command('entry.ts');
     assert.equal(await page.locator('.rh-tab.is-active').getAttribute('data-file-id'), 'default:entry.ts');
@@ -171,6 +230,21 @@ try {
     await page.getByRole('searchbox', { name: 'Search runtimes and engines' }).fill('V8');
     await page.screenshot({ path: join(output, 'catalog-search.png') });
     checks.push('light appearance, 110% scale at minimum window size, new-file shortcut, file search and runtime catalog search');
+    const inventory = await page.evaluate(() => window.api.listBinaries({ localOnly: true }));
+    if (!inventory.systemRuntimes.deno && !inventory.installed.some((item) => item.id === 'deno')) {
+      const picker = page.getByRole('combobox', { name: 'Run with runtime' });
+      await picker.selectOption('deno');
+      await page.locator('.rh-runtime-quick-select[data-missing="true"]').waitFor();
+      await page.getByRole('button', { name: /^Run source/ }).click();
+      await page.locator('.rh-run-alert:visible').filter({ hasText: /no Deno runtime found/ }).waitFor();
+      await page.getByRole('button', { name: 'Find Deno', exact: true }).click();
+      await page.waitForFunction(() => document.querySelector('.rh-runtime-search input').value === 'Deno');
+      await page.screenshot({ path: join(output, 'missing-runtime.png') });
+      await page.getByRole('button', { name: 'Open Console' }).click();
+      await page.locator('#tool-panel-console').getByText(/no Deno runtime found/).waitFor();
+      assert.doesNotMatch(await consoleOutput.innerText(), /No output yet/);
+      checks.push('missing Deno stays visible outside Console and opens the correct catalog entry');
+    }
     assert.deepEqual(errors, [], 'renderer page errors');
     console.log(JSON.stringify({ output, profile, editorArea, checks }, null, 2));
   } else console.log(JSON.stringify({ output, profile, editorArea }));
